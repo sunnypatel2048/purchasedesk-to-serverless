@@ -88,7 +88,7 @@ jobs:
           jq -e '.vulnerability_scan.high_or_critical == 0' manifest.json > /dev/null || { echo "manifest records High or Critical findings"; exit 1; }
           jq -r '.files | to_entries[] | "\(.value.sha256)  \(.key)"' manifest.json | sha256sum --check --strict
 
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ secrets.AWS_PUSH_ROLE_ARN }}
           aws-region: us-east-1
