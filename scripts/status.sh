@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# What is running right now, and roughly what it costs.
+#
+#   make status    (read-only; uses the current AWS credentials)
+set -uo pipefail
+source "$(dirname "$0")/lib.sh"
+
+# List prices checked 2026-11-21 (docs/measurements.md): Windows t3.medium $0.060/h, two interface endpoints
+# $0.020/h, 45 GB of gp3 at $0.08/GB-month (about $0.005/h). CloudFront and S3 at demo volume: about nothing.
+HOURLY_ESTIMATE="0.085"
+
+# Without credentials every call below would fail quietly and look like "not running".
+aws sts get-caller-identity >/dev/null 2>&1 \
+  || fail "No AWS credentials. Run: aws sso login --profile <profile>, with AWS_PROFILE set."
+
+instances="$(aws ec2 describe-instances --region "$REGION" \
+  --filters "Name=tag:Project,Values=$PROJECT" Name=tag:Layer,Values=platform \
+            Name=instance-state-name,Values=pending,running,stopping,stopped \
+  --query 'Reservations[].Instances[].[InstanceId,State.Name,InstanceType,LaunchTime]' --output text 2>/dev/null)"
+distributions="$(aws cloudfront list-distributions \
+  --query "DistributionList.Items[?Comment=='$PROJECT front door'].[Id,Status,DomainName]" --output text 2>/dev/null)"
+vpcs="$(aws ec2 describe-vpcs --region "$REGION" --filters "Name=tag:Project,Values=$PROJECT" \
+  --query 'Vpcs[].VpcId' --output text 2>/dev/null)"
+
+# --output text prints "None" for an empty result.
+[[ "$instances" == "None" ]] && instances=""
+[[ "$distributions" == "None" ]] && distributions=""
+[[ "$vpcs" == "None" ]] && vpcs=""
+
+if [[ -z "$instances" && -z "$distributions" && -z "$vpcs" ]]; then
+  echo "Platform: not running, nothing billed per hour. make up to start it."
+  echo "Persistent: the Windows image snapshot (about \$1.60/month), the state and artifact buckets, the API key."
+  exit 0
+fi
+
+tf_init 2>/dev/null
+
+printf 'Legacy server\n'
+if [[ -n "$instances" ]]; then
+  while read -r id state type launched; do
+    ping="$(aws ssm describe-instance-information --region "$REGION" --filters "Key=InstanceIds,Values=$id" \
+      --query 'InstanceInformationList[0].PingStatus' --output text 2>/dev/null)"
+    boot="$(aws ssm describe-instance-associations-status --region "$REGION" --instance-id "$id" \
+      --query "InstanceAssociationStatusInfos[?Name=='$PROJECT-legacy-boot'] | [0].Status" --output text 2>/dev/null)"
+    printf '  %s  %s  %s  launched %s\n  Systems Manager: %s   boot script: %s\n' \
+      "$id" "$state" "$type" "$launched" "${ping:-unknown}" "${boot:-unknown}"
+    started=$(date -j -u -f '%Y-%m-%dT%H:%M:%S' "${launched%%+*}" +%s 2>/dev/null \
+      || date -u -d "$launched" +%s 2>/dev/null || echo "")
+    if [[ -n "$started" ]]; then
+      hours=$(awk -v s="$started" -v n="$(date +%s)" 'BEGIN { printf "%.2f", (n - s) / 3600 }')
+      cost=$(awk -v h="$hours" -v r="$HOURLY_ESTIMATE" 'BEGIN { printf "%.2f", h * r }')
+      printf '  running %s h, about $%s so far at about $%s/h\n' "$hours" "$cost" "$HOURLY_ESTIMATE"
+    fi
+  done <<<"$instances"
+  printf '  release: %s\n' "$(tf_output legacy_release_commit)"
+else
+  printf '  none (the network may still be there: see make leftovers)\n'
+fi
+
+printf '\nFront door\n'
+url="$(tf_output front_door_url)"
+if [[ -n "$url" ]]; then
+  # shellcheck disable=SC2016 # expanded by the inner shell, which has API_KEY_HEADER
+  code="$(with_api_key bash -c 'curl -s -o /dev/null -w "%{http_code}" --max-time 20 -H @"$API_KEY_HEADER" "$0/api/suppliers"' "$url")"
+  printf '  %s   GET /api/suppliers with the key: %s\n' "$url" "${code:-no answer}"
+  kvs="$(tf_output front_door_key_value_store_arn)"
+  if [[ -n "$kvs" ]]; then
+    printf '  KeyValueStore (weight 0 = all legacy, 100 = all new):\n'
+    aws cloudfront-keyvaluestore list-keys --kvs-arn "$kvs" --query 'Items[].[Key,Value]' --output text 2>/dev/null \
+      | sort | awk -F'\t' '{ printf "    %-45s %s\n", $1, $2 }'
+  fi
+else
+  printf '  none\n'
+fi
+[[ -n "$distributions" ]] && printf '  distribution: %s\n' "$distributions"
+
+printf '\nTear it all down: make down\n'

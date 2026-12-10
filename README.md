@@ -35,6 +35,18 @@ traffic keeps flowing.
 The legacy app targets .NET Framework 4.8 and compiles on a Mac with `dotnet build`; it runs and is tested on
 GitHub's Windows runners against SQL Server 2019 ([`legacy.yml`](.github/workflows/legacy.yml)).
 
+## Running a session
+
+Everything that costs money by the hour is created at the start of a session and destroyed at the end. Once per
+AWS account: the bootstrap layer ([`infra/bootstrap`](infra/bootstrap)), `make image` (about an hour) and
+`make secrets`. Then, each session:
+
+```bash
+make up        # about 13 minutes; ends with the legacy app answering over HTTPS through CloudFront
+make status    # what is running and roughly what it costs (about $0.09 an hour)
+make down      # about 17 minutes; ends with a leftovers report that must be empty
+```
+
 ## License
 
 [MIT](LICENSE)

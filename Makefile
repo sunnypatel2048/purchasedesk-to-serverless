@@ -1,12 +1,21 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
 # Later phases add up, down, status, migrate and the rest.
 
-.PHONY: help lint-infra test-edge leftovers ruleset image secrets
+.PHONY: help up down status lint-infra test-edge leftovers ruleset image secrets
 
 TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
 
 help:  ## list the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
+
+up:  ## bring the platform up and prove the legacy app answers through the front door (about 13 minutes)
+	scripts/up.sh
+
+down:  ## tear the platform down and prove nothing is left (about 17 minutes)
+	scripts/down.sh
+
+status:  ## what is running now, and roughly what it costs
+	scripts/status.sh
 
 lint-infra:  ## terraform fmt, tflint, Checkov and packer validate over infra/ (the same checks CI runs)
 	terraform fmt -check -recursive infra
