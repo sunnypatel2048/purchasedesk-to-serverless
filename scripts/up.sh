@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Bring the platform up from nothing and prove the legacy app answers through the front door over HTTPS.
+#
+#   make up        (uses the current AWS credentials; about 13 minutes)
+#
+# terraform apply already waits for the legacy server's boot script (ADR-0012) and for CloudFront to deploy; this
+# script adds the pre-flight checks and a test from the outside. Safe to rerun: apply converges.
+set -euo pipefail
+source "$(dirname "$0")/lib.sh"
+log_to up
+
+step "Pre-flight checks"
+account="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)" \
+  || fail "No AWS credentials. Run: aws sso login --profile <profile>, with AWS_PROFILE set."
+[[ -f "$ROOT/infra/bootstrap/backend.hcl" ]] \
+  || fail "infra/bootstrap/backend.hcl is missing (see infra/bootstrap/README.md)."
+[[ "$(aws ssm describe-parameters --region "$REGION" --parameter-filters "Key=Name,Option=Equals,Values=$API_KEY_PARAMETER" \
+  --query 'length(Parameters)' --output text)" == "1" ]] \
+  || fail "The API key parameter $API_KEY_PARAMETER does not exist. Run: make secrets"
+[[ "$(aws ec2 describe-images --region "$REGION" --owners self \
+  --filters "Name=tag:Project,Values=$PROJECT" Name=tag:Layer,Values=image Name=state,Values=available \
+  --query 'length(Images)' --output text)" -ge 1 ]] \
+  || fail "No Windows image (tag Layer=image). Run: make image (about an hour)"
+aws s3api head-object --bucket "$PROJECT-artifacts-$account-$REGION" --key releases/legacy-latest.json >/dev/null 2>&1 \
+  || fail "No legacy release (releases/legacy-latest.json). A merge to main that touches legacy/ or release.yml publishes one."
+note "credentials, backend config, API key, image and release: OK"
+
+step "Terraform: platform layer (about 13 minutes: the VPC origin takes about 8, the server's boot about 10)"
+tf_init
+"${TF_PLATFORM[@]}" apply -auto-approve -input=false
+tf_done=$(elapsed)
+
+url="$(tf_output front_door_url)"
+[[ -n "$url" ]] || fail "No front door URL in the Terraform outputs (is legacy_enabled false?)."
+
+step "Through the front door: $url"
+# 200 with the key and X-Served-By: legacy, from the internet, over HTTPS.
+legacy_answers() {
+  curl -fsS -D - -o /dev/null --max-time 20 -H @"$API_KEY_HEADER" "$url/api/suppliers" | tr -d '\r' \
+    | grep -qi '^x-served-by: legacy$'
+}
+with_api_key wait_for 300 "200 with X-Served-By: legacy from $url" legacy_answers \
+  || fail "The front door did not answer with the legacy app within 5 minutes."
+note "GET /api/suppliers with the key: 200, X-Served-By: legacy"
+without_key="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$url/api/suppliers")"
+[[ "$without_key" == "401" ]] || fail "Without the key the front door answered $without_key, expected 401."
+note "without the key: 401"
+
+instance="$(tf_output legacy_instance_id)"
+cat <<SUMMARY
+
+================ make up: done in $(elapsed) ================
+Terraform finished at:  $tf_done
+Front door:             $url   (header X-Api-Key: the value of $API_KEY_PARAMETER)
+Legacy release:         $(tf_output legacy_release_commit)
+Legacy server:          $instance
+Shell on the server:    aws ssm start-session --target $instance
+Boot script output:     see infra/platform/README.md
+What is running:        make status
+Tear it all down:       make down
+==============================================================
+SUMMARY

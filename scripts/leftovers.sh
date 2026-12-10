@@ -8,7 +8,8 @@
 # make secrets) may exist between sessions; anything else tagged Project=purchasedesk
 # is a leftover, including an instance left by a crashed image build (Layer=image-build). Filtering
 # on this project's tag means another project in the same account can never show up here.
-# CloudFront functions and KeyValueStores cannot carry tags, so they (and VPC origins) are also found by name.
+# CloudFront functions and KeyValueStores cannot carry tags, so they (and VPC origins) are also found by name, and so
+# are IAM roles and instance profiles: IAM is global and the tagging API does not list it.
 #
 # Prints one line per check and a RESULT line; exits non-zero if anything is left or a check itself failed.
 set -euo pipefail
@@ -35,14 +36,48 @@ check() { # check <name> <command...>
   total=$((total + count))
 }
 
-# Tagged resources outside the persistent layers. The tagging API keeps deleted EC2 instances, volumes and network
-# interfaces visible for an hour or more after they are gone (seen after the Phase 3.3 image build), so those three
-# are counted separately below, from EC2 itself, which lists only what still exists.
+# Tagged resources outside the persistent layers. The tagging API, and EC2's own describe-tags, keep listing deleted
+# EC2 resources for an hour or more (11 of them after each of the Phase 4.2 and 4.3 teardowns), so each EC2 or
+# CloudFront item it lists is checked with its own describe call and reported only if it still exists. Instances,
+# volumes and network interfaces are counted separately below, by state.
 tagged_not_bootstrap() {
-  aws resourcegroupstaggingapi get-resources --region "$REGION" \
+  local arns arn
+  # Captured first, so a failed listing fails the check instead of looking empty.
+  arns="$(aws resourcegroupstaggingapi get-resources --region "$REGION" \
     --tag-filters "Key=Project,Values=$PROJECT" \
     --query "ResourceTagMappingList[?length(Tags[?Key=='Layer' && (Value=='bootstrap' || Value=='image' || Value=='secrets')]) == \`0\`].ResourceARN" \
-    --output text | tr '\t' '\n' | { grep -v -E ':(instance|volume|network-interface)/' || true; }
+    --output text)" || return 1
+  for arn in $arns; do
+    [[ "$arn" =~ :(instance|volume|network-interface)/ ]] && continue
+    still_exists "$arn" && echo "$arn"
+  done
+  return 0
+}
+
+# still_exists <arn>: false only when AWS says the resource is gone. Any other error, or a type this script does not
+# know how to check, counts as still there: a failed check must never read as "nothing left".
+still_exists() {
+  local arn="$1" service resource type id out
+  service="$(cut -d: -f3 <<<"$arn")"
+  resource="${arn##*:}"          # e.g. subnet/subnet-0abc or distribution/E123
+  type="${resource%%/*}"
+  id="${resource#*/}"
+  case "$service:$type" in
+    ec2:subnet)              out="$(aws ec2 describe-subnets --region "$REGION" --subnet-ids "$id" 2>&1)" ;;
+    ec2:security-group)      out="$(aws ec2 describe-security-groups --region "$REGION" --group-ids "$id" 2>&1)" ;;
+    ec2:security-group-rule) out="$(aws ec2 describe-security-group-rules --region "$REGION" --security-group-rule-ids "$id" 2>&1)" ;;
+    ec2:vpc)                 out="$(aws ec2 describe-vpcs --region "$REGION" --vpc-ids "$id" 2>&1)" ;;
+    ec2:internet-gateway)    out="$(aws ec2 describe-internet-gateways --region "$REGION" --internet-gateway-ids "$id" 2>&1)" ;;
+    ec2:route-table)         out="$(aws ec2 describe-route-tables --region "$REGION" --route-table-ids "$id" 2>&1)" ;;
+    ec2:vpc-endpoint)
+      out="$(aws ec2 describe-vpc-endpoints --region "$REGION" --vpc-endpoint-ids "$id" \
+        --query 'VpcEndpoints[0].State' --output text 2>&1)"
+      [[ "$out" =~ ^[Dd]eleted$ ]] && return 1 ;;
+    cloudfront:distribution) out="$(aws cloudfront get-distribution --id "$id" 2>&1)" ;;
+    cloudfront:vpcorigin)    out="$(aws cloudfront get-vpc-origin --id "$id" 2>&1)" ;;
+    *)                       return 0 ;;
+  esac
+  ! grep -q -E 'NotFound|NoSuch' <<<"$out"
 }
 
 running_instances() {
@@ -80,6 +115,17 @@ cloudfront_vpc_origins() {
     --query "VpcOriginList.Items[?starts_with(Name, '$PROJECT-')].Name" --output text
 }
 
+# IAM is global: roles and instance profiles named <project>-*, except the bootstrap layer's CI roles.
+iam_roles() {
+  aws iam list-roles \
+    --query "Roles[?starts_with(RoleName, '$PROJECT-') && !starts_with(RoleName, '$PROJECT-ci-')].RoleName" --output text
+}
+
+iam_instance_profiles() {
+  aws iam list-instance-profiles \
+    --query "InstanceProfiles[?starts_with(InstanceProfileName, '$PROJECT-')].InstanceProfileName" --output text
+}
+
 echo "Leftovers check for $PROJECT in $REGION (anything tagged Project=$PROJECT outside the bootstrap, image and secrets layers):"
 check "tagged resources (not bootstrap, image or secrets)" tagged_not_bootstrap
 check "EC2 instances (not terminated)" running_instances
@@ -88,6 +134,8 @@ check "network interfaces" existing_network_interfaces
 check "CloudFront functions (by name)" cloudfront_functions
 check "CloudFront KeyValueStores (by name)" cloudfront_key_value_stores
 check "CloudFront VPC origins (by name)" cloudfront_vpc_origins
+check "IAM roles (by name)" iam_roles
+check "IAM instance profiles (by name)" iam_instance_profiles
 
 echo "RESULT leftovers total=$total status=$([[ $total -eq 0 ]] && echo PASS || echo FAIL)"
 [[ $total -eq 0 ]]
