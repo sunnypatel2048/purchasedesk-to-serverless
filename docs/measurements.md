@@ -51,11 +51,29 @@ rewritten.
 | Platform destroy (network and legacy server) | 187 s; interface endpoints took up to 2m21s | Terraform "complete after" | Phase 4.2 session |
 | Tag listings after that destroy | 11 deleted EC2 resources still listed by both the tagging API and `describe-tags`; each answered NotFound when described | Leftovers check, then per-resource describe calls | Phase 4.2 session |
 
+## Phase 4.3: the front door (2026-12-10)
+
+| Measurement | Value | How | Evidence |
+|---|---|---|---|
+| Platform apply: network, legacy server and front door | 775 s (about 13 min); VPC origin 8m15s and distribution 3m01s, alongside the server's boot | Terraform "complete after"; the boot wait ended at 11m26s | Phase 4.3 session |
+| Boot script, now with `X-Served-By` | 381 s, all steps passed | Boot script RESULT lines | Phase 4.3 session |
+| Through `https://<id>.cloudfront.net` | 200 with the key, 401 without, 403 over plain HTTP, 404 for an unknown path; `X-Served-By: legacy`; HSTS, `nosniff`, `SAMEORIGIN` and referrer-policy headers; `X-Cache: Miss` | `curl` | Phase 4.3 session |
+| Golden `write-01-create` through the front door | 201, id 2001, total 6.7500, line amounts 2.3500 and 4.4000 (identical) | `curl` | Phase 4.3 session |
+| Latency from a Mac in North America, 20 sequential GETs | median 107 ms (72 to 138 ms), new TLS connection each time | `curl` `time_total` | Phase 4.3 session |
+| Write freeze set: first 503 | 41 s; the next 20 write probes gave 17 503s, 3 still reached legacy | KeyValueStore `writes-frozen=true`, probing a harmless write every 5 s | Phase 4.3 session |
+| Write freeze cleared: first write through | 26 s | Same probe | Phase 4.3 session |
+| Router in CloudFront's runtime | No errors; compute utilisation 8 to 9% | `aws cloudfront test-function` on the LIVE stage, three events | Phase 4.3 session |
+| Router unit tests | 13 of 13; 2 of 2 deliberate bugs caught | `make test-edge`, and CI | PR #25 |
+| CPU credits | `CPUSurplusCreditsCharged` 0 | CloudWatch | Phase 4.3 session |
+| Platform destroy | 1,028 s (about 17 min): distribution 3m15s, then VPC origin 7m02s, then instance 4m13s, then endpoints about 2m20s | Terraform "complete after" | Phase 4.3 session |
+| Tag listings after that destroy | Again 11 deleted EC2 resources listed, each NotFound when described; CloudFront name checks 0 | Leftovers check, then describe calls | Phase 4.3 session |
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
 |---|---|---|---|
 | Phase 1.6 | Order line Sku longer than 40 characters | 500 "An error has occurred." (SQL Server 2629 on CU32; deadlock 1205 on RTM) | 400 (planned) |
+| Phase 4.3 | `Location` header of a create, through the front door | `http://ip-10-60-0-38.ec2.internal/api/purchase-orders/2001`: the server's private name, because CloudFront does not forward `Host` (ADR-0004) | A usable URL (planned); parity compares the path only |
 
 ## List prices checked (not measurements)
 
