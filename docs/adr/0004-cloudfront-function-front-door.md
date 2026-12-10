@@ -26,7 +26,9 @@ reversible. There is no custom domain, and nothing should bill by the hour when 
   (Phase 4.3: this first said `test-function` would run before every publish to `LIVE`, which a Terraform apply
   cannot do; the CI tests take that place.)
 - A write freeze (`writes-frozen` in the KeyValueStore) makes the function answer every write with 503 and
-  `Retry-After` while reads keep flowing: the switch for the single write cutover (ADR-0001).
+  `Retry-After` while reads keep flowing: the switch for the single write cutover (ADR-0001). The flag reaches edge
+  servers over about a minute (Phase 4.3: first 503 after 41 s, then 3 of 20 writes still reached legacy), so the
+  cutover waits for a long run of consecutive 503s, not for the flag to be set, before moving writes.
 - Accepted side effect of not forwarding `Host`: the legacy server sees its own private DNS name as the host, so the
   `Location` header of a create carries that name. The parity tests compare the `Location` path only.
 
