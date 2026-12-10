@@ -8,7 +8,7 @@
 # make secrets) may exist between sessions; anything else tagged Project=purchasedesk
 # is a leftover, including an instance left by a crashed image build (Layer=image-build). Filtering
 # on this project's tag means another project in the same account can never show up here.
-# Resource types that cannot carry tags (some CloudFront and network objects) get their own checks in Phase 4.
+# CloudFront functions and KeyValueStores cannot carry tags, so they (and VPC origins) are also found by name.
 #
 # Prints one line per check and a RESULT line; exits non-zero if anything is left or a check itself failed.
 set -euo pipefail
@@ -63,11 +63,31 @@ existing_network_interfaces() {
     --query 'NetworkInterfaces[].NetworkInterfaceId' --output text
 }
 
+# CloudFront objects named <project>-* (functions and KeyValueStores take no tags). CloudFront is global; its API is
+# answered from us-east-1.
+cloudfront_functions() {
+  aws cloudfront list-functions --region us-east-1 \
+    --query "FunctionList.Items[?starts_with(Name, '$PROJECT-')].Name" --output text
+}
+
+cloudfront_key_value_stores() {
+  aws cloudfront list-key-value-stores --region us-east-1 \
+    --query "KeyValueStoreList.Items[?starts_with(Name, '$PROJECT-')].Name" --output text
+}
+
+cloudfront_vpc_origins() {
+  aws cloudfront list-vpc-origins --region us-east-1 \
+    --query "VpcOriginList.Items[?starts_with(Name, '$PROJECT-')].Name" --output text
+}
+
 echo "Leftovers check for $PROJECT in $REGION (anything tagged Project=$PROJECT outside the bootstrap, image and secrets layers):"
 check "tagged resources (not bootstrap, image or secrets)" tagged_not_bootstrap
 check "EC2 instances (not terminated)" running_instances
 check "EBS volumes" existing_volumes
 check "network interfaces" existing_network_interfaces
+check "CloudFront functions (by name)" cloudfront_functions
+check "CloudFront KeyValueStores (by name)" cloudfront_key_value_stores
+check "CloudFront VPC origins (by name)" cloudfront_vpc_origins
 
 echo "RESULT leftovers total=$total status=$([[ $total -eq 0 ]] && echo PASS || echo FAIL)"
 [[ $total -eq 0 ]]

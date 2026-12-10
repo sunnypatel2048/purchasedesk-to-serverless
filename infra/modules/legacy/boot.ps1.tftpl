@@ -140,6 +140,15 @@ try {
     if (-not (Test-Path 'IIS:\Sites\PurchaseDesk')) {
         New-Website -Name 'PurchaseDesk' -Port 80 -PhysicalPath $Site -ApplicationPool $AppPool | Out-Null
     }
+    # X-Served-By: legacy on every response, so a load test through the front door can count requests per side.
+    # Set in IIS's own configuration for the site, so the frozen application and its Web.config stay untouched.
+    $headersFilter = 'system.webServer/httpProtocol/customHeaders'
+    $existing = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location 'PurchaseDesk' `
+        -Filter "$headersFilter/add[@name='X-Served-By']" -Name 'value' -ErrorAction SilentlyContinue
+    if (-not $existing) {
+        Add-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location 'PurchaseDesk' `
+            -Filter $headersFilter -Name '.' -Value @{ name = 'X-Served-By'; value = 'legacy' }
+    }
     Start-WebAppPool -Name $AppPool -ErrorAction SilentlyContinue
     Invoke-Native 'Granting the app pool D:\Logs' { icacls 'D:\Logs\PurchaseDesk' /grant "$($PoolUser):(OI)(CI)M" /Q }
     Result 'iis' "site=PurchaseDesk port=80 app_pool=$AppPool status=PASS"
@@ -175,6 +184,8 @@ try {
     }
     $withoutKey = Get-Status 'http://localhost/api/suppliers' @{}
     if ($withKey -ne 200 -or $withoutKey -ne 401) { throw "API answered $withKey with the key and $withoutKey without (expected 200 and 401)" }
+    $servedBy = (Invoke-WebRequest -Uri 'http://localhost/api/suppliers' -Headers @{ 'X-Api-Key' = $apiKey } -UseBasicParsing).Headers['X-Served-By']
+    if ($servedBy -ne 'legacy') { throw "X-Served-By is '$servedBy', expected 'legacy'" }
 
     # The real task, as Network Service: yesterday's export (an empty day still writes the header).
     Start-ScheduledTask -TaskName $TaskName
@@ -183,7 +194,7 @@ try {
     $exitCode = (Get-ScheduledTaskInfo -TaskName $TaskName).LastTaskResult
     $exportFile = 'D:\Exports\PurchaseDesk\approved-orders-' + (Get-Date).AddDays(-1).ToString('yyyyMMdd') + '.csv'
     if ($exitCode -ne 0 -or -not (Test-Path $exportFile)) { throw "Export task exit $exitCode, file present: $(Test-Path $exportFile)" }
-    Result 'smoke' "api_with_key=$withKey api_without_key=$withoutKey export_exit=$exitCode status=PASS"
+    Result 'smoke' "api_with_key=$withKey api_without_key=$withoutKey served_by=$servedBy export_exit=$exitCode status=PASS"
 
     # ---------------------------------------------------------------- 9. report
     $os = Get-CimInstance Win32_OperatingSystem

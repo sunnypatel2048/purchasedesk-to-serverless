@@ -21,7 +21,14 @@ reversible. There is no custom domain, and nothing should bill by the hour when 
   (`com.amazonaws.global.cloudfront.origin-facing`). The VPC needs an internet gateway attached, though the
   private subnet has no route to it.
 - Weights are runtime state, changed by scripts. Terraform ignores them.
-- Every function is checked with `aws cloudfront test-function` before it is published to `LIVE`.
+- The function's logic is unit-tested in CI before merge (`infra/modules/edge/tests`, `make test-edge`), including
+  the runtime rule below, and checked with `aws cloudfront test-function` in AWS. Terraform publishes it on apply.
+  (Phase 4.3: this first said `test-function` would run before every publish to `LIVE`, which a Terraform apply
+  cannot do; the CI tests take that place.)
+- A write freeze (`writes-frozen` in the KeyValueStore) makes the function answer every write with 503 and
+  `Retry-After` while reads keep flowing: the switch for the single write cutover (ADR-0001).
+- Accepted side effect of not forwarding `Host`: the legacy server sees its own private DNS name as the host, so the
+  `Location` header of a create carries that name. The parity tests compare the `Location` path only.
 
 ## Consequences
 
