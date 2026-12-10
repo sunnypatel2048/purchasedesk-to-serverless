@@ -1,7 +1,7 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
 # Later phases add up, down, status, migrate and the rest.
 
-.PHONY: help up down status lint-infra test-edge leftovers ruleset image secrets
+.PHONY: help up down status load lint-infra test-edge leftovers ruleset image secrets
 
 TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
 
@@ -16,6 +16,9 @@ down:  ## tear the platform down and prove nothing is left (about 17 minutes)
 
 status:  ## what is running now, and roughly what it costs
 	scripts/status.sh
+
+load:  ## k6 through the front door: PROFILE=baseline (default), step or steady (RATE=, DURATION=); needs make up
+	PROFILE="$(PROFILE)" RATE="$(RATE)" DURATION="$(DURATION)" scripts/load-test.sh
 
 lint-infra:  ## terraform fmt, tflint, Checkov and packer validate over infra/ (the same checks CI runs)
 	terraform fmt -check -recursive infra
