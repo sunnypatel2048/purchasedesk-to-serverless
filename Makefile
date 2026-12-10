@@ -1,7 +1,7 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
 # Later phases add up, down, status, migrate and the rest.
 
-.PHONY: help lint-infra leftovers ruleset image secrets
+.PHONY: help lint-infra test-edge leftovers ruleset image secrets
 
 TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
 
@@ -16,6 +16,9 @@ lint-infra:  ## terraform fmt, tflint, Checkov and packer validate over infra/ (
 	packer fmt -check -recursive infra/image
 	packer init infra/image
 	packer validate -syntax-only infra/image
+
+test-edge:  ## unit tests for the front door's router function (Node, in Docker; CI runs them too)
+	docker run --rm -v "$(CURDIR):/repo:ro" -w /repo node:22-alpine node --test infra/modules/edge/tests/router.test.mjs
 
 leftovers:  ## list anything this project left running in AWS (uses the current AWS credentials)
 	scripts/leftovers.sh

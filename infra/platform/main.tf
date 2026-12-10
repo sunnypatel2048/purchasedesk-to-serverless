@@ -1,5 +1,5 @@
-# The platform layer: everything `make up` creates and `make down` destroys (ADR-0007). Later phases add the front
-# door, Aurora, DMS and the functions here, behind legacy_enabled and replication_enabled.
+# The platform layer: everything `make up` creates and `make down` destroys (ADR-0007). Later phases add Aurora,
+# DMS and the functions here, behind legacy_enabled and replication_enabled.
 
 data "aws_caller_identity" "current" {}
 
@@ -66,4 +66,16 @@ module "legacy" {
 
   # The endpoints must exist before the server boots, and on destroy the server goes first.
   depends_on = [module.network]
+}
+
+# ---------------------------------------------------------------- the front door (ADR-0004)
+
+# Legacy is the only origin until Phase 6 adds API Gateway, so the front door exists while the legacy server does.
+module "edge" {
+  source = "../modules/edge"
+  count  = var.legacy_enabled ? 1 : 0
+
+  name                = var.project
+  legacy_instance_arn = module.legacy[0].instance_arn
+  legacy_private_dns  = module.legacy[0].private_dns
 }

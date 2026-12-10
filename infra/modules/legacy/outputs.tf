@@ -3,6 +3,11 @@ output "instance_id" {
   value       = aws_instance.legacy.id
 }
 
+output "instance_arn" {
+  description = "The legacy server's ARN (the VPC origin's target)."
+  value       = aws_instance.legacy.arn
+}
+
 output "private_dns" {
   description = "The server's private DNS name (the VPC origin's target in 4.3)."
   value       = aws_instance.legacy.private_dns

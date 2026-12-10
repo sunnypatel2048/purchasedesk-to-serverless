@@ -59,6 +59,17 @@ instead. Each later phase adds to this file.
   state, never printed. The other project's CI plan role should deny `/purchasedesk/secrets/*` as this project's
   denies its secrets (a change in that repository).
 
+## Front door
+
+- CloudFront is the only way in: viewers must use HTTPS; the legacy server has no public address and admits only
+  CloudFront's origin-facing prefix list, through a VPC origin. Caching is off; AWS's managed security headers
+  (HSTS, `X-Content-Type-Options`, `X-Frame-Options`, referrer policy) are added to every response.
+- The router's override header works only with a token from the KeyValueStore. The token is an application secret,
+  never in Terraform; until a script sets it, the override is off.
+- Accepted: the default `cloudfront.net` certificate (no TLS 1.2 minimum without a custom domain), no access logs,
+  no WAF (about $5 a month), HTTP between CloudFront and IIS inside the VPC. Production would use a custom domain
+  with `TLSv1.2_2021`, logging, WAF and a certificate on IIS.
+
 ## Known limitations
 
 - The alerts SNS topic is not KMS-encrypted: CloudWatch alarms cannot publish to a topic using the AWS-managed

@@ -1,0 +1,117 @@
+// Viewer-request router for the PurchaseDesk front door (cloudfront-js-2.0; ADR-0004).
+// Rendered by Terraform: kvs_id and new_origin_enabled are filled in. Unit tests: tests/router.test.mjs.
+//
+// For each API request it decides the origin, "legacy" (the Windows server) or "new" (API Gateway, Phase 6):
+//   1. writes-frozen = "true" in the KeyValueStore: every write is answered here with 503 and Retry-After
+//   2. a valid override (x-force-origin plus the KeyValueStore's override-token) forces a side, for parity tests
+//   3. otherwise the route's weight (0-100) and a hash of X-Client-Id (or the viewer IP) pick the side, so one
+//      client stays on one side as the weight rises
+// Unknown paths always go to legacy. "new" is chosen only while that origin exists (new_origin_enabled).
+//
+// Runtime rule found in Phase 0.5: no await inside call arguments; assign to a variable first.
+import cf from 'cloudfront';
+
+var kvs = cf.kvs('${kvs_id}');
+var NEW_ORIGIN_ENABLED = ${new_origin_enabled};
+
+// The legacy API's routes, with numeric ids written {id}. Weights are keyed weight:<METHOD>:<route>.
+var ROUTES = {
+  'GET:/api/suppliers': true,
+  'GET:/api/suppliers/{id}': true,
+  'GET:/api/purchase-orders': true,
+  'GET:/api/purchase-orders/{id}': true,
+  'POST:/api/purchase-orders': true,
+  'POST:/api/purchase-orders/{id}/approve': true,
+  'POST:/api/purchase-orders/{id}/reject': true
+};
+
+var READ_METHODS = { GET: true, HEAD: true, OPTIONS: true };
+
+async function getOr(key, fallback) {
+  try {
+    return await kvs.get(key);
+  } catch (e) {
+    return fallback; // a missing key throws
+  }
+}
+
+// METHOD:/path with numeric segments as {id}, lower case, no trailing slash; null for paths the API does not have.
+function routeOf(method, uri) {
+  var segments = uri.toLowerCase().split('/');
+  for (var i = 0; i < segments.length; i++) {
+    if (/^[0-9]+$/.test(segments[i])) {
+      segments[i] = '{id}';
+    }
+  }
+  var path = segments.join('/').replace(/\/+$/, '');
+  var key = method + ':' + path;
+  return ROUTES[key] ? key : null;
+}
+
+// Small, stable hash so one client always lands in the same bucket (0-99). Products stay near 2^48, far below 2^53,
+// so plain number arithmetic is exact; the final mix stops similar ids (c-1, c-2) landing in neighbouring buckets.
+var P = 16777213; // prime below 2^24
+function bucket(id) {
+  var h = 2166136;
+  for (var i = 0; i < id.length; i++) {
+    h = (h * 16777199 + id.charCodeAt(i)) % P;
+  }
+  h = h ^ (h >>> 13);
+  h = (h * 40503) % P;
+  h = h ^ (h >>> 11);
+  return h % 100;
+}
+
+function header(headers, name) {
+  return headers[name] ? headers[name].value : '';
+}
+
+function choose(side) {
+  var origin = side === 'new' && NEW_ORIGIN_ENABLED ? 'new' : 'legacy';
+  cf.selectRequestOriginById(origin);
+  return origin;
+}
+
+async function handler(event) {
+  var request = event.request;
+  var headers = request.headers;
+
+  // 1. Write freeze (the cutover): reads keep flowing, writes are refused until the flag is cleared.
+  if (!READ_METHODS[request.method]) {
+    var frozen = await getOr('writes-frozen', 'false');
+    if (frozen === 'true') {
+      return {
+        statusCode: 503,
+        statusDescription: 'Service Unavailable',
+        headers: {
+          'retry-after': { value: '30' },
+          'content-type': { value: 'application/json; charset=utf-8' },
+          'cache-control': { value: 'no-store' }
+        },
+        body: { encoding: 'text', data: '{"Message":"Writes are paused for a moment. Retry after 30 seconds."}' }
+      };
+    }
+  }
+
+  // 2. Override for the parity tests, only with the secret token (absent token: override off).
+  var force = header(headers, 'x-force-origin');
+  if (force === 'legacy' || force === 'new') {
+    var token = await getOr('override-token', '');
+    if (token !== '' && header(headers, 'x-override-token') === token) {
+      choose(force);
+      return request;
+    }
+  }
+
+  // 3. Weighted, sticky choice per route. Unknown paths go to legacy without reading the store.
+  var route = routeOf(request.method, request.uri);
+  if (route === null) {
+    choose('legacy');
+    return request;
+  }
+  var raw = await getOr('weight:' + route, '0');
+  var weight = parseInt(raw, 10) || 0;
+  var clientId = header(headers, 'x-client-id') || event.viewer.ip;
+  choose(bucket(clientId) < weight ? 'new' : 'legacy');
+  return request;
+}

@@ -79,6 +79,9 @@ jobs:
         with:
           version: ${{ env.PACKER_VERSION }}
 
+      - name: Unit tests for the front door's router function
+        run: node --test infra/modules/edge/tests/router.test.mjs
+
       - name: Validate every layer (no backend, no AWS)
         run: |
           for dir in infra/*/; do
