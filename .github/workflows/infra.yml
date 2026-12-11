@@ -1,6 +1,7 @@
 # Terraform checks and plans on pull requests.
 #
-# Runs on every pull request, but its jobs only do work when infra/ (or this file) changed. A skipped job counts as
+# Runs on every pull request, but its jobs only do work when infra/, the database migrations or their scripts (or this
+# file) changed. A skipped job counts as
 # passed in "infra passed", the one check the branch ruleset requires (.github/rulesets/main.json).
 #
 # Plans use purchasedesk-ci-plan through OIDC: read-only, plus the state lock. CI cannot apply anything; there is no
@@ -49,6 +50,8 @@ jobs:
           filters: |
             infra:
               - 'infra/**'
+              - 'database/**'
+              - 'scripts/db-*.sh'
               - '.github/workflows/infra.yml'
 
   static:
@@ -81,6 +84,9 @@ jobs:
 
       - name: Unit tests for the front door's router function
         run: node --test infra/modules/edge/tests/router.test.mjs
+
+      - name: Schema migrations and their runner, against PostgreSQL 17 in Docker (same as make db-test)
+        run: make db-test
 
       - name: Validate every layer (no backend, no AWS)
         run: |

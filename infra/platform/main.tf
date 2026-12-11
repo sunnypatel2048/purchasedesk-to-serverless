@@ -1,5 +1,5 @@
-# The platform layer: everything `make up` creates and `make down` destroys (ADR-0007). Later phases add Aurora,
-# DMS and the functions here, behind legacy_enabled and replication_enabled.
+# The platform layer: everything `make up` creates and `make down` destroys (ADR-0007). Later phases add DMS and the
+# functions here, behind legacy_enabled and replication_enabled.
 
 data "aws_caller_identity" "current" {}
 
@@ -20,6 +20,21 @@ module "network" {
   # Parameter Store and the boot association. SSM Agent 3.3.40+ needs no ec2messages endpoint (ADR-0011).
   gateway_endpoints   = ["s3", "dynamodb"]
   interface_endpoints = ["ssm", "ssmmessages"]
+}
+
+# ---------------------------------------------------------------- the target database (ADR-0005)
+
+# Not behind a switch: Aurora outlives the legacy server after decommission. Its schema is applied after apply by
+# scripts/db-migrate.sh, through the Data API (ADR-0013).
+module "database" {
+  source = "../modules/database"
+
+  name            = var.project
+  vpc_id          = module.network.vpc_id
+  subnet_ids      = module.network.database_subnet_ids
+  engine_version  = var.database_engine_version
+  database_name   = var.database_name
+  master_username = "${var.project}_admin"
 }
 
 # ---------------------------------------------------------------- the release the legacy server runs (ADR-0010)

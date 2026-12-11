@@ -60,3 +60,17 @@ variable "legacy_api_key_parameter" {
   type        = string
   default     = "/purchasedesk/secrets/legacy-api-key"
 }
+
+# ---------------------------------------------------------------- target database (ADR-0005, ADR-0013)
+
+variable "database_engine_version" {
+  description = "Aurora PostgreSQL version, pinned to a minor version."
+  type        = string
+  default     = "17.11"
+}
+
+variable "database_name" {
+  description = "The application database in Aurora."
+  type        = string
+  default     = "purchasedesk"
+}

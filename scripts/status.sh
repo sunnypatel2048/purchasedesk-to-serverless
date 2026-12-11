@@ -7,6 +7,7 @@ source "$(dirname "$0")/lib.sh"
 
 # List prices checked 2026-11-21 (docs/measurements.md): Windows t3.medium $0.060/h, two interface endpoints
 # $0.020/h, 45 GB of gp3 at $0.08/GB-month (about $0.005/h). CloudFront and S3 at demo volume: about nothing.
+# Aurora is shown on its own: $0.12 per capacity-unit hour while awake, storage only while paused.
 HOURLY_ESTIMATE="0.085"
 
 # Without credentials every call below would fail quietly and look like "not running".
@@ -73,5 +74,25 @@ else
   printf '  none\n'
 fi
 [[ -n "$distributions" ]] && printf '  distribution: %s\n' "$distributions"
+
+printf '\nDatabase (Aurora PostgreSQL Serverless v2)\n'
+cluster="$(aws rds describe-db-clusters --region "$REGION" --db-cluster-identifier "$PROJECT" \
+  --query 'DBClusters[0].[Status,EngineVersion]' --output text 2>/dev/null)"
+if [[ -n "$cluster" && "$cluster" != "None" ]]; then
+  read -r cluster_status engine_version <<<"$cluster"
+  writer="$(aws rds describe-db-instances --region "$REGION" --db-instance-identifier "$PROJECT-writer" \
+    --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null)"
+  # The capacity metric, not a query: a query through the Data API would wake a paused database.
+  since="$(date -u -v-15M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ)"
+  capacity="$(aws cloudwatch get-metric-statistics --region "$REGION" --namespace AWS/RDS \
+    --metric-name ServerlessDatabaseCapacity --dimensions Name=DBInstanceIdentifier,Value="$PROJECT-writer" \
+    --start-time "$since" --end-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --period 60 --statistics Average \
+    --query 'sort_by(Datapoints, &Timestamp)[-1].Average' --output text 2>/dev/null)"
+  [[ "$capacity" == "None" ]] && capacity=""
+  printf '  cluster %s: %s, PostgreSQL %s; writer: %s\n' "$PROJECT" "$cluster_status" "$engine_version" "${writer:-unknown}"
+  printf '  capacity: %s units (0 = paused, storage only; 0.5 = about %s/h)\n' "${capacity:-no recent data}" "\$0.06"
+else
+  printf '  none\n'
+fi
 
 printf '\nTear it all down: make down\n'

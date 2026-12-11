@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Test the schema migrations and their runner against PostgreSQL 17 in Docker: no AWS, nothing left behind.
+#
+#   make db-test    (CI runs it on every pull request that touches database/ or the scripts)
+#
+# 1. Every migration applies to an empty database, and a second run applies nothing.
+# 2. The schema keeps the legacy rules that matter: case-insensitive supplier codes, the decision check, 8-byte row
+#    versions, explicit id values accepted (DMS copies them), and foreign keys skipped under session_replication_role
+#    = replica (how DMS loads tables in parallel, Phase 5.3).
+# 3. The runner refuses an applied migration that changed, dollar quoting, and a file without a final ';', and a
+#    failing migration leaves nothing behind.
+set -euo pipefail
+
+if [[ "${1:-}" != "--inside" ]]; then
+  ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  container="purchasedesk-db-test-$$"
+  trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+  docker run -d --name "$container" -e POSTGRES_PASSWORD=test -e POSTGRES_DB=purchasedesk \
+    -v "$ROOT:/repo:ro" postgres:17 >/dev/null
+  # Over TCP: during its first start the image runs a temporary server on the socket only.
+  for _ in $(seq 60); do
+    docker exec "$container" pg_isready -q -h localhost -U postgres -d purchasedesk && break
+    sleep 1
+  done
+  docker exec -e PGHOST=localhost -e PGUSER=postgres -e PGPASSWORD=test -e PGDATABASE=purchasedesk \
+    "$container" bash /repo/scripts/db-test.sh --inside
+  exit
+fi
+
+# ---------------------------------------------------------------- inside the container
+
+cd /repo
+failures=0
+ok() { printf '    ok    %s\n' "$*"; }
+bad() { printf '    FAIL  %s\n' "$*"; failures=$((failures + 1)); }
+assert() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else bad "$what"; fi; }
+q() { psql -X -q -v ON_ERROR_STOP=1 -At -c "$1"; }
+check() { if q "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }        # check <what> <sql that must work>
+refused() { if q "$2" >/dev/null 2>&1; then bad "$1"; else ok "$1"; fi; }      # refused <what> <sql that must fail>
+runner_refuses() { # runner_refuses <what> <expected message> <migrations dir>
+  local out
+  if out="$(MIGRATIONS_DIR="$3" scripts/db-migrate.sh local 2>&1)"; then bad "$1 (the run succeeded)";
+  elif grep -q -- "$2" <<<"$out"; then ok "$1";
+  else bad "$1 (unexpected error: $(tail -1 <<<"$out"))"; fi
+}
+
+files=$(find database/migrations -name '*.sql' | wc -l | tr -d ' ')
+echo "== PostgreSQL $(q 'show server_version'), $files migration(s)"
+
+echo "== 1. Apply, then apply again"
+out="$(scripts/db-migrate.sh local)" || true
+printf '%s\n' "$out" | while IFS= read -r line; do printf '  %s\n' "$line"; done
+assert "first run applies all $files" grep -q "RESULT migrations applied=$files skipped=0 status=OK" <<<"$out"
+out="$(scripts/db-migrate.sh local)" || true
+assert "second run applies nothing" grep -q "RESULT migrations applied=0 skipped=$files status=OK" <<<"$out"
+tables="$(q "select string_agg(table_name, ',' order by table_name) from information_schema.tables where table_schema = 'purchasedesk'")"
+assert "four tables: $tables" test "$tables" == "audit_log,purchase_order_lines,purchase_orders,suppliers"
+
+echo "== 2. Legacy rules the schema keeps"
+check   "supplier ACME" "insert into purchasedesk.suppliers (code, name) values ('ACME', 'Acme')"
+refused "supplier acme collides with ACME (case-insensitive code)" "insert into purchasedesk.suppliers (code, name) values ('acme', 'Acme again')"
+check   "explicit id values are accepted (DMS copies the legacy ids)" "insert into purchasedesk.suppliers (id, code, name) values (500, 'S500', 'Copied')"
+check   "order with an 8-byte row version" "insert into purchasedesk.purchase_orders (order_number, supplier_id, created_by, row_version) values ('PO-1', 500, 'test', '\\x00000000000017a3')"
+refused "row version that is not 8 bytes" "insert into purchasedesk.purchase_orders (order_number, supplier_id, created_by, row_version) values ('PO-2', 500, 'test', '\\x01')"
+refused "Approved without decided_by and decided_at" "insert into purchasedesk.purchase_orders (order_number, supplier_id, status, created_by, row_version) values ('PO-3', 500, 'Approved', 'test', '\\x0000000000000001')"
+refused "status outside Pending, Approved, Rejected" "insert into purchasedesk.purchase_orders (order_number, supplier_id, status, created_by, row_version) values ('PO-4', 500, 'pending', 'test', '\\x0000000000000001')"
+refused "order line for a missing order (foreign key)" "insert into purchasedesk.purchase_order_lines (purchase_order_id, line_number, sku, description, quantity, unit_price, line_amount) values (999, 1, 'X', 'x', 1, 1, 1)"
+check   "the same line under session_replication_role = replica (DMS full load)" "set session_replication_role = replica; insert into purchasedesk.purchase_order_lines (purchase_order_id, line_number, sku, description, quantity, unit_price, line_amount) values (999, 1, 'X', 'x', 1, 1, 1)"
+
+echo "== 3. The runner's guards"
+work="$(mktemp -d)"
+cp -R database/migrations "$work/changed"
+printf '\n-- edited after it was applied\n' >> "$work/changed/0001_create_schema.sql"
+runner_refuses "an applied migration that changed" "changed after it was applied" "$work/changed"
+
+cp -R database/migrations "$work/dollar"
+printf 'do $$ begin end $$;\n' > "$work/dollar/9998_dollar.sql"
+runner_refuses "dollar quoting" "dollar quoting" "$work/dollar"
+
+cp -R database/migrations "$work/unterminated"
+printf 'create table purchasedesk.t_unterminated (id int)\n' > "$work/unterminated/9998_unterminated.sql"
+runner_refuses "a statement without a final ;" "could not split" "$work/unterminated"
+
+cp -R database/migrations "$work/failing"
+printf 'create table purchasedesk.t_rollback (id int);\ncreate table purchasedesk.t_rollback (id int);\n' \
+  > "$work/failing/9999_failing.sql"
+runner_refuses "a failing migration stops the run" "rolled back" "$work/failing"
+assert "  ...and its first statement was rolled back" \
+  test "$(q "select count(*) from information_schema.tables where table_name = 't_rollback'")" == 0
+assert "  ...and it is not recorded as applied" \
+  test "$(q "select count(*) from migrations.applied where name = '9999_failing.sql'")" == 0
+
+cp -R database/migrations "$work/missing"
+rm "$work/missing/0001_create_schema.sql"
+printf 'select 1;\n' > "$work/missing/0002_placeholder.sql"
+runner_refuses "an applied migration that disappeared" "no longer in" "$work/missing"
+
+echo "RESULT db-test failures=$failures status=$([[ $failures -eq 0 ]] && echo PASS || echo FAIL)"
+[[ $failures -eq 0 ]]

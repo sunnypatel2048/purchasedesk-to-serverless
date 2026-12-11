@@ -59,6 +59,20 @@ instead. Each later phase adds to this file.
   state, never printed. The other project's CI plan role should deny `/purchasedesk/secrets/*` as this project's
   denies its secrets (a change in that repository).
 
+## Database
+
+- Aurora sits in the database subnets, which have no route to the internet. Its security group has no rules until
+  later phases admit the DMS instance and the functions; nothing else can connect.
+- No database password in code, configuration or Terraform state: RDS creates the master password in Secrets
+  Manager and rotates it. The functions will sign in with IAM database authentication (Phase 6). Storage is
+  encrypted with the AWS managed key.
+- Schema migrations use the RDS Data API ([ADR-0013](adr/0013-schema-migrations-through-the-data-api.md)): IAM-signed
+  calls plus the master secret, so only someone who can read that secret can change the schema. CI's plan role is
+  denied every Secrets Manager value.
+- Accepted: no deletion protection or final snapshot (the cluster is recreated each session from a copy of the
+  legacy data), one day of backups, no log exports, Performance Insights or enhanced monitoring, the AWS managed key.
+  Production would keep logs, backups and a customer managed key, and turn deletion protection on.
+
 ## Front door
 
 - CloudFront is the only way in: viewers must use HTTPS; the legacy server has no public address and admits only

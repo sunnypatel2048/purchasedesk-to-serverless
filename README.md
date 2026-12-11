@@ -43,9 +43,13 @@ AWS account: the bootstrap layer ([`infra/bootstrap`](infra/bootstrap)), `make i
 
 ```bash
 make up        # about 13 minutes; ends with the legacy app answering over HTTPS through CloudFront
-make status    # what is running and roughly what it costs (about $0.09 an hour)
+make status    # what is running and roughly what it costs (about $0.09 an hour, plus Aurora while awake)
 make down      # about 17 minutes; ends with a leftovers report that must be empty
 ```
+
+`make up` also creates Aurora and applies the schema migrations in `database/migrations` through the RDS Data API
+([ADR-0013](docs/adr/0013-schema-migrations-through-the-data-api.md)). `make db-test` checks those migrations against
+PostgreSQL 17 in Docker, with no AWS.
 
 ## License
 

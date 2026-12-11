@@ -1,7 +1,7 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
 # Later phases add up, down, status, migrate and the rest.
 
-.PHONY: help up down status load lint-infra test-edge leftovers ruleset image secrets
+.PHONY: help up down status load db-migrate db-test lint-infra test-edge leftovers ruleset image secrets
 
 TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
 
@@ -19,6 +19,12 @@ status:  ## what is running now, and roughly what it costs
 
 load:  ## k6 through the front door: PROFILE=baseline (default), step or steady (RATE=, DURATION=); needs make up
 	PROFILE="$(PROFILE)" RATE="$(RATE)" DURATION="$(DURATION)" scripts/load-test.sh
+
+db-migrate:  ## apply new schema migrations to Aurora through the Data API (make up runs it; needs make up)
+	scripts/db-migrate.sh aurora
+
+db-test:  ## test the schema migrations and their runner against PostgreSQL 17 in Docker (CI runs it too)
+	scripts/db-test.sh
 
 lint-infra:  ## terraform fmt, tflint, Checkov and packer validate over infra/ (the same checks CI runs)
 	terraform fmt -check -recursive infra
