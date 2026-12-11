@@ -9,7 +9,8 @@
 # is a leftover, including an instance left by a crashed image build (Layer=image-build). Filtering
 # on this project's tag means another project in the same account can never show up here.
 # CloudFront functions and KeyValueStores cannot carry tags, so they (and VPC origins) are also found by name, and so
-# are IAM roles and instance profiles: IAM is global and the tagging API does not list it.
+# are IAM roles and instance profiles: IAM is global and the tagging API does not list it. Aurora clusters and
+# instances are listed by name too, and so is the master user secret RDS manages for the cluster.
 #
 # Prints one line per check and a RESULT line; exits non-zero if anything is left or a check itself failed.
 set -euo pipefail
@@ -59,9 +60,14 @@ tagged_not_bootstrap() {
 still_exists() {
   local arn="$1" service resource type id out
   service="$(cut -d: -f3 <<<"$arn")"
-  resource="${arn##*:}"          # e.g. subnet/subnet-0abc or distribution/E123
-  type="${resource%%/*}"
-  id="${resource#*/}"
+  if [[ "$service" == rds || "$service" == secretsmanager ]]; then
+    type="$(cut -d: -f6 <<<"$arn")"   # e.g. arn:aws:rds:us-east-1:<account>:cluster:purchasedesk
+    id="$(cut -d: -f7- <<<"$arn")"
+  else
+    resource="${arn##*:}"            # e.g. subnet/subnet-0abc or distribution/E123
+    type="${resource%%/*}"
+    id="${resource#*/}"
+  fi
   case "$service:$type" in
     ec2:subnet)              out="$(aws ec2 describe-subnets --region "$REGION" --subnet-ids "$id" 2>&1)" ;;
     ec2:security-group)      out="$(aws ec2 describe-security-groups --region "$REGION" --group-ids "$id" 2>&1)" ;;
@@ -75,6 +81,14 @@ still_exists() {
       [[ "$out" =~ ^[Dd]eleted$ ]] && return 1 ;;
     cloudfront:distribution) out="$(aws cloudfront get-distribution --id "$id" 2>&1)" ;;
     cloudfront:vpcorigin)    out="$(aws cloudfront get-vpc-origin --id "$id" 2>&1)" ;;
+    rds:cluster)             out="$(aws rds describe-db-clusters --region "$REGION" --db-cluster-identifier "$id" 2>&1)" ;;
+    rds:db)                  out="$(aws rds describe-db-instances --region "$REGION" --db-instance-identifier "$id" 2>&1)" ;;
+    rds:subgrp)              out="$(aws rds describe-db-subnet-groups --region "$REGION" --db-subnet-group-name "$id" 2>&1)" ;;
+    secretsmanager:secret)
+      # A secret scheduled for deletion is gone for this purpose: it can no longer be read, and it is not billed.
+      out="$(aws secretsmanager describe-secret --region "$REGION" --secret-id "$arn" \
+        --query 'DeletedDate' --output text 2>&1)"
+      [[ "$out" != "None" ]] && ! grep -q -E 'NotFound|NoSuch|Error|error' <<<"$out" && return 1 ;;
     *)                       return 0 ;;
   esac
   ! grep -q -E 'NotFound|NoSuch' <<<"$out"
@@ -115,6 +129,25 @@ cloudfront_vpc_origins() {
     --query "VpcOriginList.Items[?starts_with(Name, '$PROJECT-')].Name" --output text
 }
 
+# Aurora by name: the cluster is named after the project, its writer <project>-writer.
+aurora_clusters() {
+  aws rds describe-db-clusters --region "$REGION" \
+    --query "DBClusters[?starts_with(DBClusterIdentifier, '$PROJECT')].DBClusterIdentifier" --output text
+}
+
+aurora_instances() {
+  aws rds describe-db-instances --region "$REGION" \
+    --query "DBInstances[?starts_with(DBInstanceIdentifier, '$PROJECT')].DBInstanceIdentifier" --output text
+}
+
+# The master user secret RDS creates for the cluster (named rds!cluster-<id>) and deletes with it. RDS tags it with
+# the cluster's ARN. Secrets scheduled for deletion are not listed.
+aurora_master_secrets() {
+  aws secretsmanager list-secrets --region "$REGION" --filters Key=name,Values='rds!cluster' \
+    --query "SecretList[?length(Tags[?Key=='aws:rds:primaryDBClusterArn' && ends_with(Value, ':cluster:$PROJECT')]) > \`0\`].Name" \
+    --output text
+}
+
 # IAM is global: roles and instance profiles named <project>-*, except the bootstrap layer's CI roles.
 iam_roles() {
   aws iam list-roles \
@@ -134,6 +167,9 @@ check "network interfaces" existing_network_interfaces
 check "CloudFront functions (by name)" cloudfront_functions
 check "CloudFront KeyValueStores (by name)" cloudfront_key_value_stores
 check "CloudFront VPC origins (by name)" cloudfront_vpc_origins
+check "Aurora clusters (by name)" aurora_clusters
+check "Aurora instances (by name)" aurora_instances
+check "Aurora master user secrets" aurora_master_secrets
 check "IAM roles (by name)" iam_roles
 check "IAM instance profiles (by name)" iam_instance_profiles
 

@@ -47,3 +47,28 @@ output "front_door_function_name" {
   description = "The router function, for aws cloudfront test-function."
   value       = try(module.edge[0].function_name, null)
 }
+
+output "database_cluster_arn" {
+  description = "The Aurora cluster: the Data API's resource ARN."
+  value       = module.database.cluster_arn
+}
+
+output "database_secret_arn" {
+  description = "The RDS-managed master user secret's ARN (never its value): the Data API's secret ARN."
+  value       = module.database.master_user_secret_arn
+}
+
+output "database_name" {
+  description = "The application database in Aurora."
+  value       = module.database.database_name
+}
+
+output "database_endpoint" {
+  description = "Aurora's writer endpoint, inside the VPC."
+  value       = module.database.endpoint
+}
+
+output "database_security_group_id" {
+  description = "Aurora's security group, for the ingress rules later phases add."
+  value       = module.database.security_group_id
+}
