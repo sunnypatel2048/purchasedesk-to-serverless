@@ -127,9 +127,20 @@ function post(path, body, route, clientId) {
 
 function pick(n) { return 1 + Math.floor(Math.random() * n); }
 
+// Orders can only be created for active suppliers (the procedure answers 404 "Supplier not found or inactive"
+// otherwise; 4 of the 50 seeded suppliers are inactive). The supplier list returns only active ones, so the test asks
+// once at the start rather than hard-coding ids, which also holds for the new system.
+export function setup() {
+  const res = http.get(`${BASE_URL}/api/suppliers`, { headers: headers('c-setup', false), tags: { name: 'setup' } });
+  if (res.status !== 200) throw new Error(`GET /api/suppliers answered ${res.status} during setup`);
+  const active = res.json().map((s) => s.Id);
+  if (active.length === 0) throw new Error('no active suppliers');
+  return { activeSuppliers: active };
+}
+
 // One action per iteration, in these shares: 35% get order, 25% search, 15% get supplier, 10% list suppliers,
 // 15% write (create, then approve or reject with the Version the create returned).
-export default function () {
+export default function (data) {
   const clientId = `c-${exec.vu.idInTest}`;
   const roll = Math.random();
   if (roll < 0.35) {
@@ -144,7 +155,7 @@ export default function () {
     get('/api/suppliers', 'GET /api/suppliers', clientId);
   } else {
     const created = post('/api/purchase-orders', {
-      SupplierId: pick(SUPPLIERS),
+      SupplierId: data.activeSuppliers[pick(data.activeSuppliers.length) - 1],
       CreatedBy: 'load.test',
       Notes: 'k6 load test',
       Lines: [

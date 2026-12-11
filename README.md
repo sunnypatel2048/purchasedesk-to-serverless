@@ -8,9 +8,9 @@ Server, with its business rules in SQL Server stored procedures. This repository
 migrates it to AWS Lambda, Amazon API Gateway and Amazon Aurora PostgreSQL while
 traffic keeps flowing.
 
-> **Status:** Phase 1 complete. The legacy application is built, tested on Windows
-> on every change, and frozen at the `legacy-v1` tag. The migration itself has not
-> started yet.
+> **Status:** Phase 4 complete. The legacy application runs on AWS for each session behind a CloudFront front
+> door (`make up`, about 13 minutes; `make down`, 14 to 18, ending with an empty leftovers report), and its latency
+> baseline is recorded. Next: replicating its data to Aurora PostgreSQL (Phase 5).
 
 ## The migration, in order
 

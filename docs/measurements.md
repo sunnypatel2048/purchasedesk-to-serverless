@@ -68,6 +68,23 @@ rewritten.
 | Platform destroy | 1,028 s (about 17 min): distribution 3m15s, then VPC origin 7m02s, then instance 4m13s, then endpoints about 2m20s | Terraform "complete after" | Phase 4.3 session |
 | Tag listings after that destroy | Again 11 deleted EC2 resources listed, each NotFound when described; CloudFront name checks 0 | Leftovers check, then describe calls | Phase 4.3 session |
 
+## Phases 4.4 and 4.5: the session scripts and the legacy baseline (2026-12-10)
+
+| Measurement | Value | How | Evidence |
+|---|---|---|---|
+| `make up` | 12m32s and 13m01s (two runs); the apply about 12m30s of it | Script timer (`logs/up-*.log`) | Phase 4.4 and 4.5 sessions |
+| `make down` | 17m53s and 13m53s (two runs), leftovers clean on the first check both times | Script timer (`logs/down-*.log`) | Phase 4.4 and 4.5 sessions |
+| Legacy baseline, 10 requests/s for 5 min through the front door | 3,573 requests, 0.00% failed; all routes p50 30 ms, p95 49 ms, p99 63 ms | k6 2.4.0 from a Mac in North America (`make load`), 1 min warm-up excluded | Phase 4.5 session |
+| Same window, the server's own time | all routes p50 1 ms, p95 18 ms, p99 31 ms; search (`GET /api/purchase-orders`) p95 28 ms, the slowest; get by id p95 1 to 2 ms; writes p95 3 to 7 ms | The legacy app's request log, fetched through Systems Manager | Phase 4.5 session |
+| Baseline per route, client p95 | get order 38 ms, search 60 ms, get supplier 36 ms, list suppliers 35 ms, create 43 ms, approve 41 ms, reject 40 ms | k6, tagged by route | Phase 4.5 session |
+| Step test, 10 rising to 60 requests/s over 6 min | 12,774 requests, 0.00% failed; client p50 56 ms, p95 85 ms; server p50 2 ms, p95 28 ms | k6 `PROFILE=step` and the server log | Phase 4.5 session |
+| Legacy server CPU at 40 to 60 requests/s | average 36%, peak 41% (about 10% at the baseline); 0.61 surplus credits, repaid, 0 charged | CloudWatch, 5-minute periods | Phase 4.5 session |
+| Legacy capacity on `t3.medium` | Above 60 requests/s: no knee in latency, no errors, more than half the CPU free (the limit itself not measured) | Step test | Phase 4.5 session |
+
+The client's median rose from 30 to 56 ms during the step test while the server's rose by 1 ms: the difference is
+outside the server, most likely the load generator itself (up to 55 k6 users in Docker on a laptop) and the network.
+A load generator inside AWS would be needed to measure the server's limit.
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
