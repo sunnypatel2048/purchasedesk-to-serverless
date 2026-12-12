@@ -32,7 +32,8 @@ instance in the private subnets, created and destroyed with every session (`repl
   tables and keep DMS's control tables in `awsdms_control`, and nothing else: no superuser, no ownership, no DDL.
   `make db-test` proves each of these. On SQL Server the `dms` login is a sysadmin, an accepted trade-off
   (docs/security.md).
-- **No password in Terraform.** Both endpoints are created without one, and the task is created stopped.
+- **No real password in Terraform.** DMS refuses an endpoint without a password, so both are created with a fixed,
+  non-secret placeholder that Terraform then ignores, and the task is created stopped.
   `scripts/dms.sh start` (run by `make up`) reads the two passwords from Parameter Store (`make secrets`), sets them
   on the endpoints and on the `dms` role through private temporary files, tests both connections from the
   replication instance, starts the task and waits for the full load. Secrets Manager was not used: DMS needs the
@@ -47,9 +48,12 @@ instance in the private subnets, created and destroyed with every session (`repl
 
 - `make up` gains a replication step and `make down` stops the task before the destroy; the replication instance is
   created alongside the other slow resources. Aurora does not pause while the task is connected.
-- What DMS cannot carry is caught elsewhere: sequences are not advanced (behaviour 10, `make cutover`), and whether
-  ongoing changes carry each new `rowversion` value is checked in the Phase 5.3 session (behaviour 11).
-- The publication DMS creates on SQL Server is not removed with the task; the server itself is destroyed every
-  session and decommissioned in Phase 9.
+- What DMS cannot carry is caught elsewhere: sequences are not advanced (behaviour 10, `make cutover`). Ongoing
+  changes do carry each new `rowversion` value (behaviour 11): in the Phase 5.3 session an approval made through the
+  front door reached Aurora in 6 seconds with the same 8 bytes the legacy API returned.
+- DMS adds objects to the legacy database: its publication, `syncobj_*` views and an `awsdms_truncation_safeguard`
+  table. They are not removed with the task; the server itself is destroyed every session and decommissioned in
+  Phase 9. In full recovery with no log backups, the legacy transaction log grows while the server runs; for a
+  session that is harmless.
 - **Fallback** (the plan's risk table): if ongoing replication cannot be made to work, the task becomes full load
   only, and the write cutover freezes writes for longer.

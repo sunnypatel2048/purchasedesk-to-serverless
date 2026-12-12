@@ -37,8 +37,13 @@ secret_file() {
 
 # test_connection <endpoint arn> <name>: DMS's own test, from the replication instance.
 test_connection() {
-  local status message deadline
-  aws dms test-connection --region "$REGION" --replication-instance-arn "$INSTANCE_ARN" --endpoint-arn "$1" >/dev/null
+  local status message deadline error
+  # Changing an endpoint's password makes DMS test the connection by itself; if that test is still running, ours is
+  # refused, and waiting for its result is just as good.
+  if ! error="$(aws dms test-connection --region "$REGION" --replication-instance-arn "$INSTANCE_ARN" \
+    --endpoint-arn "$1" 2>&1 >/dev/null)"; then
+    [[ "$error" == *"already being tested"* ]] || fail "Could not test the connection to $2: $error"
+  fi
   deadline=$(( $(date +%s) + 300 ))
   while true; do
     read -r status message < <(aws dms describe-connections --region "$REGION" \

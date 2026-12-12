@@ -1,9 +1,9 @@
 # AWS DMS (ADR-0014): one replication instance, a SQL Server source, an Aurora PostgreSQL target, and one task that
 # does a full load and then follows every change, in one direction, until the write cutover stops it.
 #
-# No password is in Terraform: both endpoints are created without one (Terraform would keep it in state as plain
-# text) and scripts/dms.sh sets them from Parameter Store before it starts the task. That is also why the task is
-# created stopped.
+# No real password is in Terraform: both endpoints are created with a placeholder (Terraform would keep a real one in
+# state as plain text) and scripts/dms.sh sets the real ones from Parameter Store before it starts the task. That is
+# also why the task is created stopped.
 
 # ---------------------------------------------------------------- network: reachable from nothing, reaches two ports
 
@@ -92,6 +92,13 @@ resource "aws_cloudwatch_log_group" "tasks" {
 
 # ---------------------------------------------------------------- endpoints (passwords set by scripts/dms.sh)
 
+# DMS will not create an endpoint without a password, so each starts with this fixed placeholder: it is not a secret,
+# and it never works (no login has it). scripts/dms.sh then sets the real password from Parameter Store, and
+# ignore_changes keeps Terraform from putting the placeholder back, so no real password is ever in Terraform state.
+locals {
+  placeholder_password = "set-by-scripts-dms-sh"
+}
+
 resource "aws_dms_endpoint" "source" {
   #checkov:skip=CKV_AWS_296:The AWS managed key is enough for a demo; production would use a customer managed KMS key
   endpoint_id   = "${var.name}-sqlserver"
@@ -101,10 +108,15 @@ resource "aws_dms_endpoint" "source" {
   server_name   = var.source_server_name
   port          = 1433
   database_name = var.source_database_name
-  username      = "dms" # created at boot, sysadmin (docs/security.md)
+  username      = "dms"                      # created at boot, sysadmin (docs/security.md)
+  password      = local.placeholder_password # the real one: scripts/dms.sh
   ssl_mode      = "require"
 
   tags = { Name = "${var.name}-sqlserver" }
+
+  lifecycle {
+    ignore_changes = [password]
+  }
 }
 
 resource "aws_dms_endpoint" "target" {
@@ -116,10 +128,15 @@ resource "aws_dms_endpoint" "target" {
   server_name   = var.target_server_name
   port          = 5432
   database_name = var.target_database_name
-  username      = "dms" # created by database/migrations/0002_dms_role.sql, least privilege
+  username      = "dms"                      # created by database/migrations/0002_dms_role.sql, least privilege
+  password      = local.placeholder_password # the real one: scripts/dms.sh
   ssl_mode      = "require"
 
   tags = { Name = "${var.name}-aurora" }
+
+  lifecycle {
+    ignore_changes = [password]
+  }
 }
 
 # ---------------------------------------------------------------- the task
