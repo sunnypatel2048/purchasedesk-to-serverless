@@ -103,6 +103,21 @@ A resume of about 15 seconds is what ADR-0005 assumed, and it is right at Npgsql
 the functions raise it (Phase 6). Each wake keeps the writer at up to 2 units for several minutes, about $0.03 a wake
 at list price; a database that is queried every few minutes never pauses.
 
+## Phase 5.2: SQL Server as the DMS source (2026-12-11)
+
+| Measurement | Value | How | Evidence |
+|---|---|---|---|
+| Boot script with the `dms-source` step (mixed authentication and a SQL Server restart, full recovery, full backup, local distributor, `dms` login) | 386 s, all steps passed; 381 s before the step (Phase 4.3) | Boot script RESULT lines | Phase 5.2 session |
+| DMS source facts, read as `dms` over `tcp:localhost,1433` | `recovery=FULL publish=1 adr=0 distributor=1 mixed_auth=1 sysadmin=1`, a full backup, SQL Server Agent running | `dms-source` RESULT line | Phase 5.2 session |
+| Smoke tests after the SQL Server restart | API 200 with the key, 401 without, `X-Served-By: legacy`; export task exit 0 | `smoke` RESULT line | Phase 5.2 session |
+| Boot script re-run on the same server | 256 s, all steps passed; no restart (`restarted=no`), a new full backup, database kept | Second association run | Phase 5.2 session |
+| `make up` | 13m41s; the server's boot wait ended at 11m11s, the Aurora writer took 6m48s | Script timer, Terraform apply log | Phase 5.2 session |
+| `make down` | 16m52s (destroy 16m23s; Aurora writer 14m14s, VPC origin 7m02s); leftovers clean on the first check | Script timer, Terraform destroy log | Phase 5.2 session |
+
+The step was also run twice against SQL Server 2019 CU32 in Docker before the session: the second run changed
+nothing. Creating the distributor prints a warning that the `distribution` database has no master key; it is
+a warning only (nothing failed); whether it matters to DMS is checked in Phase 5.3.
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
