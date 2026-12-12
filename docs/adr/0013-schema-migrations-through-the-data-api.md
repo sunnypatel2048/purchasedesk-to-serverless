@@ -22,8 +22,9 @@ with IAM, and signs in to the database with the master user secret that RDS mana
 - **One statement per call.** The Data API does not accept several statements in one call, so the runner splits files
   at a `;` that ends a line, and refuses dollar quoting. There is no PL/pgSQL to need it: the business rules move
   into C# (ADR-0005).
-- **Waking the database.** A Data API call resumes a paused cluster; the runner retries `select 1` for up to five
-  minutes before it starts.
+- **Waking the database.** A Data API call resumes a paused cluster, but does not wait for it: until the writer is
+  back it answers `DatabaseResumingException` at once (measured: 14.8 s to the first answer). The runner retries
+  `select 1` for up to five minutes before it starts.
 - **Tested without AWS.** The same runner has a `local` transport, `psql`. `make db-test` runs every migration
   twice against PostgreSQL 17 in Docker, checks the legacy rules the schema keeps, and checks the runner's guards.
   CI runs it on every pull request that touches `database/` or the scripts.

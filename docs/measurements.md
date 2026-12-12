@@ -85,6 +85,24 @@ The client's median rose from 30 to 56 ms during the step test while the server'
 outside the server, most likely the load generator itself (up to 55 k6 users in Docker on a laptop) and the network.
 A load generator inside AWS would be needed to measure the server's limit.
 
+## Phase 5.1: Aurora and the schema migrations (2026-12-11)
+
+| Measurement | Value | How | Evidence |
+|---|---|---|---|
+| Aurora cluster, then its Serverless v2 writer, created | 33 s, then 6m17s, both inside the 8-minute VPC origin | Terraform apply log | Phase 5.1 session |
+| `make up` with Aurora | 13m13s (Terraform 12m35s): no longer than without it | Script timer (`logs/up-*.log`) | Phase 5.1 session |
+| Schema migrations through the Data API | First run 35 s (one 10-second retry before the new writer accepted calls, then 8 statements); a second run 9 s, nothing applied | `make up`, `make db-migrate` | Phase 5.1 session |
+| Data API with the RDS-managed master secret | Works: no secret of our own, no password in state | `scripts/db-migrate.sh aurora` | Phase 5.1 session |
+| Resume from auto-pause | 14.8 s to the first successful `select 1`; meanwhile the Data API answers `DatabaseResumingException` at once, so callers retry | A Data API call every second after the capacity metric read 0 | Phase 5.1 session |
+| Time to pause | 6 to 9 minutes after the last query with the 5-minute setting; meanwhile the writer read 1.5 to 2 capacity units (per-minute maximum) | CloudWatch `ServerlessDatabaseCapacity` | Phase 5.1 session |
+| `make down` with Aurora | 17m34s (destroy 17m14s); leftovers clean on the first check | Script timer (`logs/down-*.log`) | Phase 5.1 session |
+| Aurora writer, then cluster, deleted | 13m13s, then 51 s: now the slowest part of `make down` (the VPC origin took 7m13s) | Terraform destroy log | Phase 5.1 session |
+| RDS-managed master secret after the cluster is deleted | Gone at once (not scheduled for deletion) | `aws secretsmanager describe-secret`: ResourceNotFoundException | Phase 5.1 session |
+
+A resume of about 15 seconds is what ADR-0005 assumed, and it is right at Npgsql's default 15-second connect timeout:
+the functions raise it (Phase 6). Each wake keeps the writer at up to 2 units for several minutes, about $0.03 a wake
+at list price; a database that is queried every few minutes never pauses.
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
