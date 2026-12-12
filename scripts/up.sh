@@ -4,7 +4,8 @@
 #   make up        (uses the current AWS credentials; about 13 minutes)
 #
 # terraform apply already waits for the legacy server's boot script (ADR-0012) and for CloudFront to deploy; this
-# script adds the pre-flight checks, Aurora's schema migrations (ADR-0013) and a test from the outside. Safe to rerun: apply converges.
+# script adds the pre-flight checks, Aurora's schema migrations (ADR-0013), starting DMS replication (ADR-0014) and
+# a test from the outside. Safe to rerun: apply converges, and a running DMS task is left alone.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 log_to up
@@ -14,7 +15,7 @@ account="$(aws sts get-caller-identity --query Account --output text 2>/dev/null
   || fail "No AWS credentials. Run: aws sso login --profile <profile>, with AWS_PROFILE set."
 [[ -f "$ROOT/infra/bootstrap/backend.hcl" ]] \
   || fail "infra/bootstrap/backend.hcl is missing (see infra/bootstrap/README.md)."
-for parameter in "$API_KEY_PARAMETER" "$DMS_PASSWORD_PARAMETER"; do
+for parameter in "$API_KEY_PARAMETER" "$DMS_PASSWORD_PARAMETER" "$DMS_AURORA_PASSWORD_PARAMETER"; do
   [[ "$(aws ssm describe-parameters --region "$REGION" --parameter-filters "Key=Name,Option=Equals,Values=$parameter" \
     --query 'length(Parameters)' --output text)" == "1" ]] \
     || fail "The parameter $parameter does not exist. Run: make secrets"
@@ -34,6 +35,11 @@ tf_done=$(elapsed)
 
 step "Schema migrations: Aurora, through the Data API (ADR-0013)"
 "$ROOT/scripts/db-migrate.sh" aurora | sed 's/^/    /'
+
+if [[ -n "$(tf_output dms_task_arn)" ]]; then
+  step "Replication: AWS DMS from SQL Server to Aurora, full load then ongoing changes (ADR-0014)"
+  "$ROOT/scripts/dms.sh" start
+fi
 
 url="$(tf_output front_door_url)"
 [[ -n "$url" ]] || fail "No front door URL in the Terraform outputs (is legacy_enabled false?)."
@@ -61,6 +67,7 @@ Legacy release:         $(tf_output legacy_release_commit)
 Legacy server:          $instance
 Shell on the server:    aws ssm start-session --target $instance
 Database:               Aurora $(tf_output database_name) at $(tf_output database_endpoint) (inside the VPC; make db-migrate)
+Replication:            DMS task $(tf_output dms_task_arn | sed 's/.*://') (make status shows its tables)
 Boot script output:     see infra/platform/README.md
 What is running:        make status
 Tear it all down:       make down

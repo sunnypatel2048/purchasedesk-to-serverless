@@ -1,5 +1,5 @@
-# The platform layer: everything `make up` creates and `make down` destroys (ADR-0007). Later phases add DMS and the
-# functions here, behind legacy_enabled and replication_enabled.
+# The platform layer: everything `make up` creates and `make down` destroys (ADR-0007). DMS runs behind
+# replication_enabled (and needs the legacy server); later phases add the functions.
 
 data "aws_caller_identity" "current" {}
 
@@ -94,4 +94,22 @@ module "edge" {
   name                = var.project
   legacy_instance_arn = module.legacy[0].instance_arn
   legacy_private_dns  = module.legacy[0].private_dns
+}
+
+# ---------------------------------------------------------------- replication: SQL Server to Aurora (ADR-0014)
+
+# Until the write cutover: decommission (Phase 9) turns replication_enabled off with the legacy server.
+module "dms" {
+  source = "../modules/dms"
+  count  = var.legacy_enabled && var.replication_enabled ? 1 : 0
+
+  name                       = var.project
+  vpc_id                     = module.network.vpc_id
+  subnet_ids                 = module.network.private_subnet_ids
+  legacy_security_group_id   = module.legacy[0].security_group_id
+  database_security_group_id = module.database.security_group_id
+
+  source_server_name   = module.legacy[0].private_dns
+  target_server_name   = module.database.endpoint
+  target_database_name = module.database.database_name
 }

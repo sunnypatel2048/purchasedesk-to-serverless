@@ -19,3 +19,4 @@ Format: [Michael Nygard's ADR template](https://cognitect.com/blog/2011/11/15/do
 | [0011](0011-private-network-without-nat.md) | A private network without NAT: gateway endpoints, two interface endpoints in one zone |
 | [0012](0012-legacy-server-configured-by-ssm.md) | The legacy server is configured by a Systems Manager association, which Terraform waits for |
 | [0013](0013-schema-migrations-through-the-data-api.md) | Schema migrations run through the RDS Data API, tested against PostgreSQL in Docker |
+| [0014](0014-dms-replication-from-sql-server.md) | AWS DMS replicates SQL Server to Aurora, loading parents first, with no password in Terraform |

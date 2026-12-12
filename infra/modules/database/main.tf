@@ -1,8 +1,8 @@
 # The target database (ADR-0005): Aurora PostgreSQL Serverless v2, one writer, 0 to 2 capacity units, in the database
 # subnets, which have no route to the internet. It pauses when idle and resumes in about 15 seconds.
 #
-# Nothing can reach it over the network yet: the security group has no rules. AWS DMS (Phase 5.3) and the functions
-# (Phase 6) add their own. The schema is applied by scripts/db-migrate.sh through the RDS Data API, which needs no
+# Only what later phases admit can reach it: the DMS module adds PostgreSQL from the replication instance, and the
+# functions (Phase 6) add their own. The schema is applied by scripts/db-migrate.sh through the RDS Data API, which needs no
 # network path (ADR-0013). The master password is created and kept by RDS in Secrets Manager, so it is never in
 # Terraform state; the functions will sign in with IAM database authentication.
 
@@ -14,8 +14,8 @@ resource "aws_db_subnet_group" "this" {
   tags = { Name = var.name }
 }
 
-# No rules on purpose (Terraform also removes the default allow-all egress). Later phases add ingress from the DMS
-# instance and from the functions only.
+# No rules here on purpose (Terraform also removes the default allow-all egress). The DMS module adds ingress from
+# the replication instance; Phase 6 adds the functions.
 resource "aws_security_group" "database" {
   name        = "${var.name}-database"
   description = "Aurora: PostgreSQL from DMS and the functions only (rules added by later phases)"

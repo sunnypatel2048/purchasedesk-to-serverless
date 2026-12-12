@@ -1,7 +1,8 @@
 # Bootstrap layer
 
 Persistent AWS resources that outlive every `make down`: the Terraform state bucket, the release artifact bucket,
-the GitHub Actions OIDC roles and the alerts topic. Applied by hand, rarely; CI only plans it.
+the GitHub Actions OIDC roles, the alerts topic, and the two account roles AWS DMS requires by name
+(`dms-vpc-role`, `dms-cloudwatch-logs-role`; [ADR-0014](../../docs/adr/0014-dms-replication-from-sql-server.md)). Applied by hand, rarely; CI only plans it.
 
 It reads, but never manages, the account's GitHub OIDC provider, which belongs to another project's bootstrap
 layer ([ADR-0007](../../docs/adr/0007-terraform-three-layers.md)).

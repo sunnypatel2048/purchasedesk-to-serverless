@@ -8,6 +8,8 @@ PROJECT="purchasedesk"
 API_KEY_PARAMETER="/purchasedesk/secrets/legacy-api-key"
 # shellcheck disable=SC2034 # used by the scripts that source this file
 DMS_PASSWORD_PARAMETER="/purchasedesk/secrets/dms-sqlserver-password"
+# shellcheck disable=SC2034 # used by the scripts that source this file
+DMS_AURORA_PASSWORD_PARAMETER="/purchasedesk/secrets/dms-aurora-password"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TF_PLATFORM=(terraform -chdir="$ROOT/infra/platform")
 export AWS_PAGER=""
