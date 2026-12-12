@@ -38,7 +38,11 @@ instance in the private subnets, created and destroyed with every session (`repl
   on the endpoints and on the `dms` role through private temporary files, tests both connections from the
   replication instance, starts the task and waits for the full load. Secrets Manager was not used: DMS needs the
   host in such a secret, and the legacy server's address changes every session.
-- **Validation on.** DMS compares source and target rows during the full load and for every change after it.
+- **Validation on, and checked independently.** DMS compares source and target rows during the full load and for
+  every change after it. `make verify` (run by `make up`, and by the cutover during the write freeze) requires that
+  state to be clean, then compares row counts and SHA-256 checksums per table that it computes itself: each row in
+  one canonical text format, in primary key order, hashed as UTF-8 inside each database, so only the hashes travel.
+  `make verify-test` proves the format against SQL Server 2019 and PostgreSQL 17 in Docker.
 - **Encrypted connections** to both databases (`ssl_mode = require`). The two security group rules admit the
   replication instance only: SQL Server on 1433, PostgreSQL on 5432.
 - **Account roles.** DMS needs `dms-vpc-role` and `dms-cloudwatch-logs-role`, fixed names, one per account. They

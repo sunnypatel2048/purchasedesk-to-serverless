@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# Test scripts/verify.sh without AWS: SQL Server 2019 CU32 and PostgreSQL 17 in Docker, the legacy schema on one and
+# our migrations on the other, the same rows in both, then nothing left behind.
+#
+#   make verify-test    (CI runs it on every pull request that touches the database, the scripts or the legacy schema)
+#
+# 1. The same rows give the same checksums, with the awkward values in them: non-ASCII and emoji text, NULL next to
+#    '', a tab and a newline inside text, datetime milliseconds (.003, .567, .997), money, decimals, a rowversion.
+# 2. One changed value, a missing row, NULL instead of '' and one millisecond are each caught, in the right table and
+#    the right block of ids, and nothing else is reported.
+# 3. The column spec covers every column of both schemas, so a column added later cannot go unchecked.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VERIFY="$ROOT/scripts/verify.sh"
+
+work="$(mktemp -d)"
+chmod 755 "$work"
+sqlserver="purchasedesk-verify-sqlserver-$$"
+postgres="purchasedesk-verify-postgres-$$"
+cleanup() { docker rm -f "$sqlserver" "$postgres" >/dev/null 2>&1 || true; rm -rf "$work"; }
+trap cleanup EXIT
+
+failures=0
+ok() { printf '    ok    %s\n' "$*"; }
+bad() { printf '    FAIL  %s\n' "$*"; failures=$((failures + 1)); }
+
+# ---------------------------------------------------------------- two databases
+
+echo "Starting SQL Server 2019 CU32 and PostgreSQL 17 in Docker"
+docker run -d --name "$sqlserver" --platform linux/amd64 -e ACCEPT_EULA=Y -e MSSQL_PID=Developer \
+  -e MSSQL_SA_PASSWORD="Pd1-$(openssl rand -hex 16)" -v "$ROOT:/repo:ro" -v "$work:/work:ro" \
+  mcr.microsoft.com/mssql/server:2019-CU32-GDR8-ubuntu-20.04 >/dev/null
+docker run -d --name "$postgres" -e POSTGRES_PASSWORD=test -e POSTGRES_DB=purchasedesk \
+  -v "$ROOT:/repo:ro" -v "$work:/work:ro" postgres:17 >/dev/null
+
+ss() { # sqlcmd in the SQL Server container; the sa password stays in the container's environment
+  docker exec "$sqlserver" bash -c \
+    '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -C -b "$@"' sqlcmd "$@"
+}
+pg() { docker exec -e PGHOST=localhost -e PGUSER=postgres -e PGPASSWORD=test -e PGDATABASE=purchasedesk "$postgres" \
+  psql -X -q -v ON_ERROR_STOP=1 "$@"; }
+
+for _ in $(seq 60); do pg -c 'select 1' >/dev/null 2>&1 && break; sleep 2; done
+for _ in $(seq 90); do ss -Q 'SELECT 1' >/dev/null 2>&1 && break; sleep 2; done
+ss -Q 'SELECT 1' >/dev/null || { echo "SQL Server did not start"; docker logs "$sqlserver" | tail -20; exit 1; }
+
+echo "Loading the legacy schema into SQL Server and the migrations into PostgreSQL"
+ss -i /repo/legacy/database/00-create-database.sql >/dev/null
+ss -i /repo/legacy/database/01-schema.sql >/dev/null
+for migration in "$ROOT"/database/migrations/*.sql; do
+  pg -f "/repo/database/migrations/${migration##*/}" >/dev/null
+done
+
+# ---------------------------------------------------------------- the same rows on both sides
+
+cat > "$work/fixture-sqlserver.sql" <<'SQL'
+SET NOCOUNT ON;
+SET IDENTITY_INSERT dbo.Suppliers ON;
+INSERT dbo.Suppliers (Id, Code, Name, Email, IsActive, CreatedAt) VALUES
+  (1,   'ACME', N'Acme Ltd',                                            'orders@acme.example', 1, '2026-01-05T14:26:51.567'),
+  (2,   'MUE',  N'M' + NCHAR(252) + N'ller GmbH',                       NULL,                  0, '2026-02-01T00:00:00.003'),
+  (3,   'SOC',  N'Soci' + NCHAR(233) + N't' + NCHAR(233) + N' Fournitures', '',               1, '2026-02-01T08:00:00.000'),
+  (600, 'ZETA', N'Zeta Supplies',                                       'z@zeta.example',      1, '2026-03-01T12:00:00.997');
+SET IDENTITY_INSERT dbo.Suppliers OFF;
+SET IDENTITY_INSERT dbo.PurchaseOrders ON;
+INSERT dbo.PurchaseOrders (Id, OrderNumber, SupplierId, Status, OrderDate, RequiredBy, Notes, TotalAmount, CreatedBy, DecidedBy, DecidedAt) VALUES
+  (1,   'PO-000001', 1,   'Pending',  '2026-01-05T14:26:51.567', '2026-01-16', N'URGENT ' + NCHAR(8211) + N' dock 4', 13323.16, N'A.Kumar', NULL,    NULL),
+  (2,   'PO-000002', 2,   'Approved', '2026-01-06T09:00:00.000', NULL,         NULL,                                  0,        N'J.Smith', N'M.Lee', '2026-12-12T21:48:16.567'),
+  (501, 'PO-000501', 600, 'Rejected', '2026-10-23T21:59:55.000', '2026-11-01', N'Rush ' + NCHAR(0xD83D) + NCHAR(0xDE80), 5689.25, N'A.Kumar', N'M.Lee', '2026-10-24T10:00:00.003');
+SET IDENTITY_INSERT dbo.PurchaseOrders OFF;
+SET IDENTITY_INSERT dbo.PurchaseOrderLines ON;
+INSERT dbo.PurchaseOrderLines (Id, PurchaseOrderId, LineNumber, Sku, Description, Quantity, UnitPrice, DiscountPercent, LineAmount) VALUES
+  (1,    1,   1, 'SKU-1', N'Widget',                                      3,  34.00,  7.50,   94.35),
+  (2,    1,   2, 'SKU-2', N'Gro' + NCHAR(223) + N'e bolt',                11, 126.79, 0,      1394.69),
+  (1000, 501, 1, 'SKU-3', N'Tab' + NCHAR(9) + N'inside',                  1,  0.0001, 100,    0);
+SET IDENTITY_INSERT dbo.PurchaseOrderLines OFF;
+SET IDENTITY_INSERT dbo.AuditLog ON;
+INSERT dbo.AuditLog (Id, OccurredAt, Action, PurchaseOrderId, Actor, Detail) VALUES
+  (1,    '2026-01-05T14:26:51.570', 'OrderCreated',  1,    N'A.Kumar', NULL),
+  (2,    '2026-12-12T21:48:16.570', 'OrderApproved', 2,    N'M.Lee',   N'Approved PO-000002'),
+  (3,    '2026-12-12T22:00:00.000', 'Note',          NULL, N'system',  N''),
+  (2000, '2026-12-12T22:00:00.007', 'OrderRejected', 501,  N'M.Lee',   N'Line 1' + NCHAR(10) + N'Line 2');
+SET IDENTITY_INSERT dbo.AuditLog OFF;
+SQL
+ss -d PurchaseDesk -i /work/fixture-sqlserver.sql >/dev/null
+
+# The rowversion values are SQL Server's own, so PostgreSQL gets them from there, as DMS copies them.
+row_version() { ss -d PurchaseDesk -h -1 -W -Q "SET NOCOUNT ON; SELECT CONVERT(varchar(20), CONVERT(binary(8), RowVer), 2) FROM dbo.PurchaseOrders WHERE Id = $1" | tr -d '\r[:space:]'; }
+rv1="$(row_version 1)"; rv2="$(row_version 2)"; rv501="$(row_version 501)"
+
+cat > "$work/fixture-postgres.sql" <<SQL
+insert into purchasedesk.suppliers (id, code, name, email, is_active, created_at) values
+  (1,   'ACME', 'Acme Ltd',               'orders@acme.example', true,  '2026-01-05 14:26:51.567'),
+  (2,   'MUE',  'Müller GmbH',            null,                  false, '2026-02-01 00:00:00.003'),
+  (3,   'SOC',  'Société Fournitures',    '',                    true,  '2026-02-01 08:00:00.000'),
+  (600, 'ZETA', 'Zeta Supplies',          'z@zeta.example',      true,  '2026-03-01 12:00:00.997');
+insert into purchasedesk.purchase_orders (id, order_number, supplier_id, status, order_date, required_by, notes, total_amount, created_by, decided_by, decided_at, row_version) values
+  (1,   'PO-000001', 1,   'Pending',  '2026-01-05 14:26:51.567', '2026-01-16', 'URGENT – dock 4', 13323.16, 'A.Kumar', null,    null,                      decode('$rv1', 'hex')),
+  (2,   'PO-000002', 2,   'Approved', '2026-01-06 09:00:00.000', null,         null,              0,        'J.Smith', 'M.Lee', '2026-12-12 21:48:16.567', decode('$rv2', 'hex')),
+  (501, 'PO-000501', 600, 'Rejected', '2026-10-23 21:59:55.000', '2026-11-01', 'Rush 🚀',         5689.25,  'A.Kumar', 'M.Lee', '2026-10-24 10:00:00.003', decode('$rv501', 'hex'));
+insert into purchasedesk.purchase_order_lines (id, purchase_order_id, line_number, sku, description, quantity, unit_price, discount_percent, line_amount) values
+  (1,    1,   1, 'SKU-1', 'Widget',           3,  34.00,  7.50, 94.35),
+  (2,    1,   2, 'SKU-2', 'Große bolt',       11, 126.79, 0,    1394.69),
+  (1000, 501, 1, 'SKU-3', E'Tab\tinside',     1,  0.0001, 100,  0);
+insert into purchasedesk.audit_log (id, occurred_at, action, purchase_order_id, actor, detail) values
+  (1,    '2026-01-05 14:26:51.570', 'OrderCreated',  1,    'A.Kumar', null),
+  (2,    '2026-12-12 21:48:16.570', 'OrderApproved', 2,    'M.Lee',   'Approved PO-000002'),
+  (3,    '2026-12-12 22:00:00.000', 'Note',          null, 'system',  ''),
+  (2000, '2026-12-12 22:00:00.007', 'OrderRejected', 501,  'M.Lee',   E'Line 1\nLine 2');
+SQL
+pg -f /work/fixture-postgres.sql >/dev/null
+
+# ---------------------------------------------------------------- the checks
+
+"$VERIFY" --sql sqlserver > "$work/verify-sqlserver.sql"
+ss -d PurchaseDesk -f 65001 -h -1 -W -s '|' -i /work/verify-sqlserver.sql | tr -d '\r' | grep '|' | tr '|' '\t' \
+  > "$work/sqlserver.out"
+
+# postgres_hashes <change>: PostgreSQL's hashes after the change, in a transaction that is rolled back.
+postgres_hashes() {
+  { printf 'begin;\n%s\n' "$1"; "$VERIFY" --sql postgres; printf 'rollback;\n'; } > "$work/verify-postgres.sql"
+  pg -At -F $'\t' -f /work/verify-postgres.sql
+}
+
+# expect <what> <change> <expected exit> <text the output must contain>...
+expect() {
+  local what=$1 change=$2 want=$3 got=0 text
+  shift 3
+  postgres_hashes "$change" > "$work/postgres.out"
+  "$VERIFY" --compare "$work/sqlserver.out" "$work/postgres.out" > "$work/compare.out" || got=$?
+  for text in "$@"; do
+    grep -qF -- "$text" "$work/compare.out" || { bad "$what: no \"$text\""; sed 's/^/          /' "$work/compare.out"; return; }
+  done
+  if [[ "$got" == "$want" ]]; then ok "$what"; else bad "$what: exit $got, expected $want"; sed 's/^/          /' "$work/compare.out"; fi
+}
+
+echo "1. The same rows give the same checksums"
+expect "identical rows: every table PASS" "" 0 \
+  "table=suppliers rows=4/4" "table=purchase_orders rows=3/3" "table=purchase_order_lines rows=3/3" \
+  "table=audit_log rows=4/4" "tables=4 matched=4 status=PASS"
+
+echo "2. Differences are caught, in the right place"
+expect "one changed amount" \
+  "update purchasedesk.purchase_orders set total_amount = total_amount + 0.0001 where id = 501;" 1 \
+  "table=purchase_orders rows=3/3" "status=FAIL" "differs: ids 500-999 (rows 1/1)" "matched=3"
+expect "a missing row" "delete from purchasedesk.audit_log where id = 3;" 1 \
+  "table=audit_log rows=4/3" "differs: ids 0-499 (rows 3/2)" "matched=3"
+expect "NULL instead of ''" "update purchasedesk.suppliers set email = null where id = 3;" 1 \
+  "differs: ids 0-499 (rows 3/3)" "matched=3"
+expect "one millisecond" \
+  "update purchasedesk.audit_log set occurred_at = occurred_at + interval '1 millisecond' where id = 2000;" 1 \
+  "differs: ids 2000-2499 (rows 1/1)" "matched=3"
+expect "a changed rowversion" "update purchasedesk.purchase_orders set row_version = '\\x0000000000000001' where id = 1;" 1 \
+  "differs: ids 0-499 (rows 2/2)" "matched=3"
+
+echo "3. The spec covers every column of both schemas"
+while read -r table legacy columns; do
+  want_legacy="$(tr ' ' '\n' <<<"$columns" | cut -d: -f1 | sort | tr '\n' ' ')"
+  want_target="$(tr ' ' '\n' <<<"$columns" | cut -d: -f2 | sort | tr '\n' ' ')"
+  have_legacy="$(ss -d PurchaseDesk -h -1 -W -Q "SET NOCOUNT ON; SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = '$legacy'" | tr -d '\r' | sed '/^$/d' | sort | tr '\n' ' ')"
+  have_target="$(pg -At -c "select column_name from information_schema.columns where table_schema = 'purchasedesk' and table_name = '$table'" | sort | tr '\n' ' ')"
+  if [[ "$want_legacy" == "$have_legacy" ]]; then ok "dbo.$legacy: every column"
+  else bad "dbo.$legacy: spec [$want_legacy] schema [$have_legacy]"; fi
+  if [[ "$want_target" == "$have_target" ]]; then ok "purchasedesk.$table: every column"
+  else bad "purchasedesk.$table: spec [$want_target] schema [$have_target]"; fi
+done < <("$VERIFY" --spec)
+
+echo
+if (( failures )); then echo "RESULT verify-test failures=$failures status=FAIL"; exit 1; fi
+echo "RESULT verify-test status=PASS"

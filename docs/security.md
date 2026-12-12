@@ -95,6 +95,8 @@ instead. Each later phase adds to this file.
   in `awsdms_control`; it has no superuser, ownership or DDL rights and cannot read `migrations.applied`
   (`make db-test` checks each). Foreign keys stay on during the load: tables load parents first, so DMS needs no
   `session_replication_role` and no `rds_superuser` ([ADR-0014](adr/0014-dms-replication-from-sql-server.md)).
+- `make verify` only reads: on SQL Server through a Systems Manager command run as SYSTEM (as the boot script is),
+  on Aurora through the Data API with the cluster's managed secret. Only row counts and hashes come back.
 - DMS's account roles (`dms-vpc-role`, `dms-cloudwatch-logs-role`) are AWS managed policies, trusted by DMS for this
   account only (`aws:SourceAccount`).
 - Accepted: the AWS managed keys for the instance's storage, the endpoints and the task log group (kept one day).
