@@ -5,8 +5,8 @@
 #
 # 1. Every migration applies to an empty database, and a second run applies nothing.
 # 2. The schema keeps the legacy rules that matter: case-insensitive supplier codes, the decision check, 8-byte row
-#    versions, explicit id values accepted (DMS copies them), and foreign keys skipped under session_replication_role
-#    = replica (how DMS loads tables in parallel, Phase 5.3).
+#    versions, explicit id values accepted (DMS copies them), and foreign keys enforced (DMS loads parents first,
+#    ADR-0014). The dms role can change the four tables' rows and its control schema, and nothing else.
 # 3. The runner refuses an applied migration that changed, dollar quoting, and a file without a final ';', and a
 #    failing migration leaves nothing behind.
 set -euo pipefail
@@ -65,7 +65,23 @@ refused "row version that is not 8 bytes" "insert into purchasedesk.purchase_ord
 refused "Approved without decided_by and decided_at" "insert into purchasedesk.purchase_orders (order_number, supplier_id, status, created_by, row_version) values ('PO-3', 500, 'Approved', 'test', '\\x0000000000000001')"
 refused "status outside Pending, Approved, Rejected" "insert into purchasedesk.purchase_orders (order_number, supplier_id, status, created_by, row_version) values ('PO-4', 500, 'pending', 'test', '\\x0000000000000001')"
 refused "order line for a missing order (foreign key)" "insert into purchasedesk.purchase_order_lines (purchase_order_id, line_number, sku, description, quantity, unit_price, line_amount) values (999, 1, 'X', 'x', 1, 1, 1)"
-check   "the same line under session_replication_role = replica (DMS full load)" "set session_replication_role = replica; insert into purchasedesk.purchase_order_lines (purchase_order_id, line_number, sku, description, quantity, unit_price, line_amount) values (999, 1, 'X', 'x', 1, 1, 1)"
+
+echo "== 2b. The dms role (DMS target user): least privilege"
+assert "dms cannot log in until scripts/dms.sh sets its password" \
+  test "$(q "select rolcanlogin from pg_roles where rolname = 'dms'")" == f
+assert "dms is not a superuser and cannot create roles or databases" \
+  test "$(q "select rolsuper or rolcreaterole or rolcreatedb or rolbypassrls from pg_roles where rolname = 'dms'")" == f
+q "alter role dms login password 'dms-test'" >/dev/null
+qd() { PGUSER=dms PGPASSWORD=dms-test psql -X -q -v ON_ERROR_STOP=1 -At -c "$1"; }
+as_dms()      { if qd "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
+as_dms_refused() { if qd "$2" >/dev/null 2>&1; then bad "$1"; else ok "$1"; fi; }
+as_dms "dms inserts a copied supplier" "insert into purchasedesk.suppliers (id, code, name) values (600, 'S600', 'From DMS')"
+as_dms "dms updates and deletes it" "update purchasedesk.suppliers set name = 'x' where id = 600; delete from purchasedesk.suppliers where id = 600"
+as_dms "dms creates its control tables in awsdms_control" "create table awsdms_control.awsdms_apply_exceptions (id int)"
+as_dms_refused "dms cannot read migrations.applied" "select * from migrations.applied"
+as_dms_refused "dms cannot create tables in purchasedesk" "create table purchasedesk.t_dms (id int)"
+as_dms_refused "dms cannot change the schema" "alter table purchasedesk.suppliers add column x int"
+as_dms_refused "dms cannot set session_replication_role" "set session_replication_role = replica"
 
 echo "== 3. The runner's guards"
 work="$(mktemp -d)"

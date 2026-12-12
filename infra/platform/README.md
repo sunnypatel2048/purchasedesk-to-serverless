@@ -8,13 +8,15 @@ left after `make down` shows up in `make leftovers`.
 |---|---|---|
 | [`network`](../modules/network) | 4.1 | VPC in two zones, private and database subnets, S3 and DynamoDB gateway endpoints, `ssm` and `ssmmessages` interface endpoints, no NAT ([ADR-0011](../../docs/adr/0011-private-network-without-nat.md)) |
 | [`legacy`](../modules/legacy) | 4.2 | The Windows server from the image, configured by a Systems Manager association that Terraform waits for ([ADR-0012](../../docs/adr/0012-legacy-server-configured-by-ssm.md)). Off with `legacy_enabled = false`. From Phase 5.2 its boot also prepares SQL Server as the AWS DMS source: full recovery, a full backup, a local distributor and the `dms` login |
-| [`database`](../modules/database) | 5.1 | Aurora PostgreSQL Serverless v2, 0 to 2 capacity units, pausing when idle, in the database subnets with no security group rules yet. RDS keeps the master password; the schema is applied by `make db-migrate` through the Data API ([ADR-0005](../../docs/adr/0005-aurora-postgresql-serverless-v2.md), [ADR-0013](../../docs/adr/0013-schema-migrations-through-the-data-api.md)) |
+| [`database`](../modules/database) | 5.1 | Aurora PostgreSQL Serverless v2, 0 to 2 capacity units, pausing when idle, in the database subnets; its security group admits the DMS instance only. RDS keeps the master password; the schema is applied by `make db-migrate` through the Data API ([ADR-0005](../../docs/adr/0005-aurora-postgresql-serverless-v2.md), [ADR-0013](../../docs/adr/0013-schema-migrations-through-the-data-api.md)) |
+| [`dms`](../modules/dms) | 5.3 | AWS DMS: a `dms.t3.small` replication instance, the SQL Server and Aurora endpoints (passwords set by `scripts/dms.sh`, never in Terraform), and one full-load-and-CDC task with validation and the name mappings. `make up` starts it. Off with `replication_enabled = false` ([ADR-0014](../../docs/adr/0014-dms-replication-from-sql-server.md)) |
 | [`edge`](../modules/edge) | 4.3 | The front door: CloudFront distribution, VPC origin to the legacy server, the router function and its KeyValueStore, every route at legacy ([ADR-0004](../../docs/adr/0004-cloudfront-function-front-door.md)). Router unit tests: `make test-edge` |
 
-Later phases add DMS and the functions.
+Later phases add the functions.
 
-The legacy server needs its two parameters first, the API key and the DMS login's password: `make secrets` (once per
-AWS account, and again after Phase 5.2 to add the second). Its boot script's
+A session needs three parameters first, the API key and the two DMS passwords (SQL Server login, Aurora role):
+`make secrets` (once per AWS account, and again when a phase adds one). DMS also needs the bootstrap layer's two
+account roles (`dms-vpc-role`, `dms-cloudwatch-logs-role`), applied once. Its boot script's
 output, one `RESULT` line per step:
 
 ```bash

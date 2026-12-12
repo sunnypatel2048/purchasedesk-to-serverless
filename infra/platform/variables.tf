@@ -32,6 +32,12 @@ variable "legacy_enabled" {
   default     = true
 }
 
+variable "replication_enabled" {
+  description = "Run AWS DMS from SQL Server to Aurora (needs legacy_enabled)."
+  type        = bool
+  default     = true
+}
+
 variable "legacy_instance_type" {
   description = "Instance type of the legacy server: t3.medium (4 GB), or t3.large if memory runs short."
   type        = string

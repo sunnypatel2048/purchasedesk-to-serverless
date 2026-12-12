@@ -6,9 +6,10 @@ set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 
 # List prices checked 2026-11-21 (docs/measurements.md): Windows t3.medium $0.060/h, two interface endpoints
-# $0.020/h, 45 GB of gp3 at $0.08/GB-month (about $0.005/h). CloudFront and S3 at demo volume: about nothing.
+# $0.020/h, 45 GB of gp3 at $0.08/GB-month (about $0.005/h), the DMS dms.t3.small about $0.04/h. CloudFront and S3
+# at demo volume: about nothing.
 # Aurora is shown on its own: $0.12 per capacity-unit hour while awake, storage only while paused.
-HOURLY_ESTIMATE="0.085"
+HOURLY_ESTIMATE="0.125"
 
 # Without credentials every call below would fail quietly and look like "not running".
 aws sts get-caller-identity >/dev/null 2>&1 \
@@ -95,5 +96,8 @@ if [[ -n "$cluster" && "$cluster" != "None" ]]; then
 else
   printf '  none\n'
 fi
+
+printf '\nReplication (AWS DMS)\n'
+"$ROOT/scripts/dms.sh" status 2>/dev/null || printf '  unknown (scripts/dms.sh status failed)\n'
 
 printf '\nTear it all down: make down\n'

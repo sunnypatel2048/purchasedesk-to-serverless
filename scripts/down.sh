@@ -16,8 +16,13 @@ log_to down
 aws sts get-caller-identity >/dev/null 2>&1 \
   || fail "No AWS credentials. Run: aws sso login --profile <profile>, with AWS_PROFILE set."
 
-step "Terraform: destroy the platform (about 17 minutes)"
 tf_init
+if [[ -n "$(tf_output dms_task_arn)" ]]; then
+  step "Replication: stop the DMS task"
+  "$ROOT/scripts/dms.sh" stop
+fi
+
+step "Terraform: destroy the platform (about 17 minutes)"
 if [[ -z "$("${TF_PLATFORM[@]}" state list 2>/dev/null)" ]]; then
   note "the platform state is empty: nothing to destroy"
 else

@@ -10,7 +10,8 @@
 # on this project's tag means another project in the same account can never show up here.
 # CloudFront functions and KeyValueStores cannot carry tags, so they (and VPC origins) are also found by name, and so
 # are IAM roles and instance profiles: IAM is global and the tagging API does not list it. Aurora clusters and
-# instances are listed by name too, and so is the master user secret RDS manages for the cluster.
+# instances are listed by name too, and so is the master user secret RDS manages for the cluster, and so is
+# everything of DMS's, including the task log group DMS may create on its own.
 #
 # Prints one line per check and a RESULT line; exits non-zero if anything is left or a check itself failed.
 set -euo pipefail
@@ -60,7 +61,7 @@ tagged_not_bootstrap() {
 still_exists() {
   local arn="$1" service resource type id out
   service="$(cut -d: -f3 <<<"$arn")"
-  if [[ "$service" == rds || "$service" == secretsmanager ]]; then
+  if [[ "$service" == rds || "$service" == secretsmanager || "$service" == dms || "$service" == logs ]]; then
     type="$(cut -d: -f6 <<<"$arn")"   # e.g. arn:aws:rds:us-east-1:<account>:cluster:purchasedesk
     id="$(cut -d: -f7- <<<"$arn")"
   else
@@ -84,6 +85,14 @@ still_exists() {
     rds:cluster)             out="$(aws rds describe-db-clusters --region "$REGION" --db-cluster-identifier "$id" 2>&1)" ;;
     rds:db)                  out="$(aws rds describe-db-instances --region "$REGION" --db-instance-identifier "$id" 2>&1)" ;;
     rds:subgrp)              out="$(aws rds describe-db-subnet-groups --region "$REGION" --db-subnet-group-name "$id" 2>&1)" ;;
+    dms:rep)                 out="$(aws dms describe-replication-instances --region "$REGION" --filters Name=replication-instance-arn,Values="$arn" 2>&1)" ;;
+    dms:endpoint)            out="$(aws dms describe-endpoints --region "$REGION" --filters Name=endpoint-arn,Values="$arn" 2>&1)" ;;
+    dms:task)                out="$(aws dms describe-replication-tasks --region "$REGION" --filters Name=replication-task-arn,Values="$arn" 2>&1)" ;;
+    dms:subgrp)              out="$(aws dms describe-replication-subnet-groups --region "$REGION" --filters Name=replication-subnet-group-id,Values="$id" 2>&1)" ;;
+    logs:log-group)
+      out="$(aws logs describe-log-groups --region "$REGION" --log-group-name-prefix "${id%:\*}" \
+        --query "length(logGroups[?logGroupName=='${id%:\*}'])" --output text 2>&1)"
+      [[ "$out" == "0" ]] && return 1 ;;
     secretsmanager:secret)
       # A secret scheduled for deletion is gone for this purpose: it can no longer be read, and it is not billed.
       out="$(aws secretsmanager describe-secret --region "$REGION" --secret-id "$arn" \
@@ -148,6 +157,33 @@ aurora_master_secrets() {
     --output text
 }
 
+# DMS by name: the replication instance and its subnet group are named after the project, the endpoints and the
+# task <project>-*. The task log group is dms-tasks-<instance>; DMS can recreate it after make down's destroy.
+dms_replication_instances() {
+  aws dms describe-replication-instances --region "$REGION" \
+    --query "ReplicationInstances[?starts_with(ReplicationInstanceIdentifier, '$PROJECT')].ReplicationInstanceIdentifier" --output text
+}
+
+dms_endpoints() {
+  aws dms describe-endpoints --region "$REGION" \
+    --query "Endpoints[?starts_with(EndpointIdentifier, '$PROJECT-')].EndpointIdentifier" --output text
+}
+
+dms_tasks() {
+  aws dms describe-replication-tasks --region "$REGION" --without-settings \
+    --query "ReplicationTasks[?starts_with(ReplicationTaskIdentifier, '$PROJECT-')].ReplicationTaskIdentifier" --output text
+}
+
+dms_subnet_groups() {
+  aws dms describe-replication-subnet-groups --region "$REGION" \
+    --query "ReplicationSubnetGroups[?starts_with(ReplicationSubnetGroupIdentifier, '$PROJECT')].ReplicationSubnetGroupIdentifier" --output text
+}
+
+dms_log_groups() {
+  aws logs describe-log-groups --region "$REGION" --log-group-name-prefix "dms-tasks-$PROJECT" \
+    --query 'logGroups[].logGroupName' --output text
+}
+
 # IAM is global: roles and instance profiles named <project>-*, except the bootstrap layer's CI roles.
 iam_roles() {
   aws iam list-roles \
@@ -170,6 +206,11 @@ check "CloudFront VPC origins (by name)" cloudfront_vpc_origins
 check "Aurora clusters (by name)" aurora_clusters
 check "Aurora instances (by name)" aurora_instances
 check "Aurora master user secrets" aurora_master_secrets
+check "DMS replication instances (by name)" dms_replication_instances
+check "DMS endpoints (by name)" dms_endpoints
+check "DMS tasks (by name)" dms_tasks
+check "DMS subnet groups (by name)" dms_subnet_groups
+check "DMS task log groups (by name)" dms_log_groups
 check "IAM roles (by name)" iam_roles
 check "IAM instance profiles (by name)" iam_instance_profiles
 

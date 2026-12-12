@@ -1,0 +1,24 @@
+output "replication_instance_arn" {
+  description = "The replication instance."
+  value       = aws_dms_replication_instance.this.replication_instance_arn
+}
+
+output "source_endpoint_arn" {
+  description = "The SQL Server source endpoint (password set by scripts/dms.sh)."
+  value       = aws_dms_endpoint.source.endpoint_arn
+}
+
+output "target_endpoint_arn" {
+  description = "The Aurora target endpoint (password set by scripts/dms.sh)."
+  value       = aws_dms_endpoint.target.endpoint_arn
+}
+
+output "task_arn" {
+  description = "The full-load-and-CDC task, created stopped."
+  value       = aws_dms_replication_task.this.replication_task_arn
+}
+
+output "security_group_id" {
+  description = "The replication instance's security group."
+  value       = aws_security_group.dms.id
+}

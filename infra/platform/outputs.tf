@@ -72,3 +72,23 @@ output "database_security_group_id" {
   description = "Aurora's security group, for the ingress rules later phases add."
   value       = module.database.security_group_id
 }
+
+output "dms_task_arn" {
+  description = "The DMS full-load-and-CDC task (created stopped; scripts/dms.sh starts it)."
+  value       = try(module.dms[0].task_arn, null)
+}
+
+output "dms_source_endpoint_arn" {
+  description = "The DMS SQL Server endpoint."
+  value       = try(module.dms[0].source_endpoint_arn, null)
+}
+
+output "dms_target_endpoint_arn" {
+  description = "The DMS Aurora endpoint."
+  value       = try(module.dms[0].target_endpoint_arn, null)
+}
+
+output "dms_replication_instance_arn" {
+  description = "The DMS replication instance."
+  value       = try(module.dms[0].replication_instance_arn, null)
+}

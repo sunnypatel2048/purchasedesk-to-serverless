@@ -57,7 +57,7 @@ instead. Each later phase adds to this file.
 - SQL logins for the IIS app pool and the export task (Network Service) have EXECUTE on the procedures only; neither
   is a sysadmin.
 - For AWS DMS (Phase 5.2), SQL Server also accepts SQL logins (mixed authentication), and listens on 1433, which the
-  security group opens to the DMS instance only. The `dms` login's password is a random SecureString from
+  security group opens to the DMS replication instance only (Phase 5.3). The `dms` login's password is a random SecureString from
   `make secrets`, set on the login at boot.
 - Accepted: the `dms` login is a **sysadmin**, so DMS can create its own replication publication. AWS documents a
   way without sysadmin: signed wrapper procedures in `master` whose certificate logins are themselves sysadmin, and
@@ -71,8 +71,8 @@ instead. Each later phase adds to this file.
 
 ## Database
 
-- Aurora sits in the database subnets, which have no route to the internet. Its security group has no rules until
-  later phases admit the DMS instance and the functions; nothing else can connect.
+- Aurora sits in the database subnets, which have no route to the internet. Its security group admits the DMS
+  replication instance only (Phase 5.3); the functions are added in Phase 6. Nothing else can connect.
 - No database password in code, configuration or Terraform state: RDS creates the master password in Secrets
   Manager and rotates it. The functions will sign in with IAM database authentication (Phase 6). Storage is
   encrypted with the AWS managed key.
@@ -82,6 +82,22 @@ instead. Each later phase adds to this file.
 - Accepted: no deletion protection or final snapshot (the cluster is recreated each session from a copy of the
   legacy data), one day of backups, no log exports, Performance Insights or enhanced monitoring, the AWS managed key.
   Production would keep logs, backups and a customer managed key, and turn deletion protection on.
+
+## Replication (AWS DMS)
+
+- The replication instance is in the private subnets with no public address. Its security group admits nothing and
+  allows out only SQL Server 1433 to the legacy server and PostgreSQL 5432 to Aurora; those two accept the instance
+  and nothing else. Both connections are encrypted (`ssl_mode = require`).
+- No database password is in code, configuration or Terraform state. The endpoints are created without passwords;
+  `scripts/dms.sh` sets them, and the Aurora `dms` role's, from Parameter Store through private temporary files.
+- On Aurora, the `dms` role can read and change rows in the four application tables and create DMS's control tables
+  in `awsdms_control`; it has no superuser, ownership or DDL rights and cannot read `migrations.applied`
+  (`make db-test` checks each). Foreign keys stay on during the load: tables load parents first, so DMS needs no
+  `session_replication_role` and no `rds_superuser` ([ADR-0014](adr/0014-dms-replication-from-sql-server.md)).
+- DMS's account roles (`dms-vpc-role`, `dms-cloudwatch-logs-role`) are AWS managed policies, trusted by DMS for this
+  account only (`aws:SourceAccount`).
+- Accepted: the AWS managed keys for the instance's storage, the endpoints and the task log group (kept one day).
+  Production would use customer managed keys.
 
 ## Front door
 
