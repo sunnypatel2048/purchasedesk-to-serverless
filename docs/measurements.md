@@ -116,7 +116,28 @@ at list price; a database that is queried every few minutes never pauses.
 
 The step was also run twice against SQL Server 2019 CU32 in Docker before the session: the second run changed
 nothing. Creating the distributor prints a warning that the `distribution` database has no master key; it is
-a warning only (nothing failed); whether it matters to DMS is checked in Phase 5.3.
+a warning only (nothing failed); in the Phase 5.3 session DMS created its publication anyway, so it does not matter.
+
+## Phase 5.3: AWS DMS from SQL Server to Aurora (2026-12-12)
+
+| Measurement | Value | How | Evidence |
+|---|---|---|---|
+| Replication instance (`dms.t3.small`) create | 9m01s, alongside the Aurora writer (6m18s) and the server's boot wait (10m24s) | Terraform apply log | Phase 5.3 session |
+| Endpoints and task create | Endpoints 0s each; task 1m42s | Terraform apply log | Phase 5.3 session |
+| Connection tests from the replication instance, `ssl_mode = require` | Both successful: SQL Server (self-signed certificate) and Aurora | `scripts/dms.sh start` | Phase 5.3 session |
+| Full load, one table at a time, parents first, foreign keys on | 9.7 s for 13,641 rows (suppliers 50, orders 2,000, lines 8,109, audit log 3,482); no errors, no foreign key violations | Task statistics | Phase 5.3 session |
+| Row counts after the full load and one change | Identical on both sides: 50, 2,000, 8,109, 3,483 | `COUNT(*)` on SQL Server (SSM) and Aurora (Data API) | Phase 5.3 session |
+| DMS validation | All four tables `Validated`, 0 failed, 0 suspended, including the ongoing changes | `describe-table-statistics` | Phase 5.3 session |
+| One change through the front door (approve an order on legacy) | In Aurora after 6 s: status, `decided_by`, `decided_at` and the new 8-byte `row_version`, byte for byte (behaviour 11) | Polling Aurora through the Data API | Phase 5.3 session |
+| Values as DMS writes them | `money` to `numeric(19,4)` and `datetime` milliseconds unchanged; PostgreSQL's `::text` drops a `.000` that SQL Server shows, so checksums must format timestamps explicitly | One order and its lines read on both sides | Phase 5.3 session |
+| `make up` run again while up | 44 s: no Terraform changes, migrations skipped, task left running | Script timer | Phase 5.3 session |
+| `make down` | 15m10s: task stop 31 s, then the destroy (replication instance 8m18s, Aurora writer 8m08s, VPC origin 7m03s); leftovers clean on the first check | Script timer, Terraform destroy log | Phase 5.3 session |
+
+The first `make up` stopped at the endpoints: DMS will not create one without a password. They now get a fixed
+placeholder that Terraform ignores, and `scripts/dms.sh` sets the real ones (ADR-0014). The second stopped at the
+connection test: changing an endpoint's password starts a DMS test of its own, so `dms.sh` now waits for that one.
+No full `make up` from nothing was timed in this session. The task log held 882 lines, all informational. DMS
+publishes its latency metrics only every 5 minutes while idle, so a lag figure needs a probe that makes a change.
 
 ## Behaviour differences caught
 

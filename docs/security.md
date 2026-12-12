@@ -88,8 +88,9 @@ instead. Each later phase adds to this file.
 - The replication instance is in the private subnets with no public address. Its security group admits nothing and
   allows out only SQL Server 1433 to the legacy server and PostgreSQL 5432 to Aurora; those two accept the instance
   and nothing else. Both connections are encrypted (`ssl_mode = require`).
-- No database password is in code, configuration or Terraform state. The endpoints are created without passwords;
-  `scripts/dms.sh` sets them, and the Aurora `dms` role's, from Parameter Store through private temporary files.
+- No database password is in code, configuration or Terraform state. DMS will not create an endpoint without a
+  password, so Terraform gives each a fixed placeholder that matches no login and then ignores it; `scripts/dms.sh`
+  sets the real ones, and the Aurora `dms` role's, from Parameter Store through private temporary files.
 - On Aurora, the `dms` role can read and change rows in the four application tables and create DMS's control tables
   in `awsdms_control`; it has no superuser, ownership or DDL rights and cannot read `migrations.applied`
   (`make db-test` checks each). Foreign keys stay on during the load: tables load parents first, so DMS needs no
