@@ -51,10 +51,20 @@ instead. Each later phase adds to this file.
   listener is removed on first start, and administration is through Systems Manager.
 - Its security group admits HTTP only from CloudFront's origin-facing prefix list, and allows HTTPS out only to the
   VPC (the endpoints) and the S3 prefix list.
-- Its role can read only its own release and the API key parameter. An explicit deny stops the AWS-managed
-  `AmazonSSMManagedInstanceCore` policy reading any other parameter, including another project's secrets.
+- Its role can read only its own release and two parameters: the API key and the DMS login's password. An explicit
+  deny stops the AWS-managed `AmazonSSMManagedInstanceCore` policy reading any other parameter, including another
+  project's secrets.
 - SQL logins for the IIS app pool and the export task (Network Service) have EXECUTE on the procedures only; neither
-  is a sysadmin. SQL Server accepts Windows authentication only.
+  is a sysadmin.
+- For AWS DMS (Phase 5.2), SQL Server also accepts SQL logins (mixed authentication), and listens on 1433, which the
+  security group opens to the DMS instance only. The `dms` login's password is a random SecureString from
+  `make secrets`, set on the login at boot.
+- Accepted: the `dms` login is a **sysadmin**, so DMS can create its own replication publication. AWS documents a
+  way without sysadmin: signed wrapper procedures in `master` whose certificate logins are themselves sysadmin, and
+  `enableNonSysadminWrapper` on the endpoint. It was left out because AWS's own steps for it disagree in places and
+  it adds a failure path to the riskiest step of the plan, for a login that exists only during a session, is
+  reachable only from the DMS instance, and goes away with the server at decommission. Production would use the
+  wrapper, or give DMS a login scoped by it.
 - Application secrets come from `make secrets`: SecureString parameters, created once, never in Terraform or its
   state, never printed. The other project's CI plan role should deny `/purchasedesk/secrets/*` as this project's
   denies its secrets (a change in that repository).

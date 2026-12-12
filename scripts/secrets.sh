@@ -7,9 +7,12 @@
 # Existing secrets are never changed or printed. Each is a SecureString under /purchasedesk/secrets/, tagged
 # Layer=secrets so the leftovers check knows it is meant to persist between sessions.
 #
-#   /purchasedesk/secrets/legacy-api-key   the legacy API's shared X-Api-Key; written into Web.config at boot
+#   /purchasedesk/secrets/legacy-api-key          the legacy API's shared X-Api-Key; written into Web.config at boot
+#   /purchasedesk/secrets/dms-sqlserver-password  the password of the dms SQL login AWS DMS reads SQL Server with;
+#                                                 set on the login at boot (Phase 5.2)
 #
-# Phase 5.2 adds the DMS login here.
+# Values are 32 random bytes in URL-safe base64: no quotes, and none of the characters AWS DMS refuses in endpoint
+# passwords (; . : + { } * & , % \).
 set -euo pipefail
 
 REGION="${AWS_REGION:-us-east-1}"
@@ -37,3 +40,4 @@ create() { # create <name> <description>: a random value, created only if the pa
 }
 
 create /purchasedesk/secrets/legacy-api-key "Legacy API shared key (X-Api-Key), written into Web.config at boot"
+create /purchasedesk/secrets/dms-sqlserver-password "Password of the dms SQL login (AWS DMS source), set on the login at boot"

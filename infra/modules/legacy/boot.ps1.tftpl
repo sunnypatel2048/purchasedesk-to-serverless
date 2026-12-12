@@ -10,6 +10,7 @@ $Bucket       = '${bucket}'
 $Commit       = '${commit}'
 $Files        = '${files_json}' | ConvertFrom-Json   # zip name -> SHA-256, read from the release manifest by Terraform
 $ApiKeyName   = '${api_key_parameter}'
+$DmsPasswordName = '${dms_password_parameter}' # the dms SQL login's password (Phase 5.2)
 $SqlMaxMemory = ${sql_max_memory_mb}
 
 $Root      = 'C:\purchasedesk'
@@ -153,7 +154,7 @@ try {
     Invoke-Native 'Granting the app pool D:\Logs' { icacls 'D:\Logs\PurchaseDesk' /grant "$($PoolUser):(OI)(CI)M" /Q }
     Result 'iis' "site=PurchaseDesk port=80 app_pool=$AppPool status=PASS"
 
-    # ---------------------------------------------------------------- 6. SQL logins: EXECUTE only, never sysadmin
+    # ---------------------------------------------------------------- 6. the app's SQL logins: EXECUTE only, never sysadmin
     $Step = 'sql-logins'
     foreach ($login in $PoolUser, $TaskUser) {
         Invoke-Sql 'master' "IF SUSER_ID(N'$login') IS NULL CREATE LOGIN [$login] FROM WINDOWS;" | Out-Null
@@ -162,7 +163,80 @@ try {
     }
     Result 'sql-logins' "logins=2 permission=EXECUTE status=PASS"
 
-    # ---------------------------------------------------------------- 7. nightly export: a scheduled task as Network Service
+    # ---------------------------------------------------------------- 7. DMS source (Phase 5.2)
+    # What AWS DMS needs to copy PurchaseDesk and follow its changes. Every table has a primary key, so on a
+    # self-managed SQL Server DMS uses SQL Server replication: a distributor, the full recovery model, a full backup,
+    # and a login with a password (DMS cannot use Windows authentication). The dms login is sysadmin, so DMS creates
+    # its own publication (docs/security.md). Port 1433 is reachable only from the DMS instance (security group).
+    $Step = 'dms-source'
+    $instanceId = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL').MSSQLSERVER
+    $serverKey = "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$instanceId\MSSQLServer"
+    $restarted = 'no'
+    if ((Get-ItemProperty $serverKey).LoginMode -ne 2) {
+        # Mixed authentication (2): Windows logins as before, plus SQL logins. Read at service start only.
+        Set-ItemProperty $serverKey -Name LoginMode -Value 2
+        Restart-Service -Name MSSQLSERVER -Force
+        $restarted = 'yes'
+    }
+    Start-Service -Name SQLSERVERAGENT # a restart stops it; replication's agents run as its jobs
+
+    if (-not (Get-NetFirewallRule -Name 'PurchaseDesk-SQL-1433' -ErrorAction SilentlyContinue)) {
+        New-NetFirewallRule -Name 'PurchaseDesk-SQL-1433' -DisplayName 'SQL Server for AWS DMS (the security group admits only the DMS instance)' `
+            -Direction Inbound -Protocol TCP -LocalPort 1433 -Action Allow | Out-Null
+    }
+
+    # Folders the SQL Server and Agent services write to: backups, and replication's working directory.
+    foreach ($folder in 'D:\Backups', 'D:\ReplData') { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
+    Invoke-Native 'Granting SQL Server D:\Backups' { icacls 'D:\Backups' /grant 'NT Service\MSSQLSERVER:(OI)(CI)M' /Q }
+    Invoke-Native 'Granting SQL Server Agent D:\ReplData' { icacls 'D:\ReplData' /grant 'NT Service\SQLSERVERAGENT:(OI)(CI)M' /Q }
+
+    # Full recovery, then a full backup: DMS reads changes from the log, and a log chain starts at a full backup.
+    # Taken on every boot; the database is a few megabytes.
+    Invoke-Sql 'master' "IF (SELECT recovery_model_desc FROM sys.databases WHERE name = N'PurchaseDesk') <> N'FULL' ALTER DATABASE PurchaseDesk SET RECOVERY FULL;" | Out-Null
+    Invoke-Sql 'master' "BACKUP DATABASE PurchaseDesk TO DISK = N'D:\Backups\PurchaseDesk-full.bak' WITH INIT, FORMAT, CHECKSUM;" | Out-Null
+
+    # This server is its own distributor and publisher. The distributor_admin password only links the server to
+    # itself; it is random and never stored.
+    $random = New-Object byte[] 24
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($random)
+    $distributorPassword = [Convert]::ToBase64String($random) + 'aA1!' # every character class, for the password policy
+    Invoke-Sql 'master' "IF NOT EXISTS (SELECT 1 FROM sys.servers WHERE is_distributor = 1) BEGIN DECLARE @me sysname = @@SERVERNAME; EXEC sp_adddistributor @distributor = @me, @password = N'$distributorPassword'; END" | Out-Null
+    Invoke-Sql 'master' "IF DB_ID(N'distribution') IS NULL EXEC sp_adddistributiondb @database = N'distribution', @security_mode = 1;" | Out-Null
+    Invoke-Sql 'master' "IF NOT EXISTS (SELECT 1 FROM msdb.dbo.MSdistpublishers WHERE name = @@SERVERNAME) BEGIN DECLARE @me sysname = @@SERVERNAME; EXEC sp_adddistpublisher @publisher = @me, @distribution_db = N'distribution', @security_mode = 1, @working_directory = N'D:\ReplData'; END" | Out-Null
+    Invoke-Sql 'master' "EXEC sp_replicationdboption @dbname = N'PurchaseDesk', @optname = N'publish', @value = N'true';" | Out-Null
+
+    # The dms login, with the password make secrets created. On a re-run the password is set again, so a changed
+    # parameter takes effect.
+    $dmsPassword = (Get-SSMParameter -Name $DmsPasswordName -WithDecryption $true -Region $Region).Value
+    if (-not $dmsPassword) { throw "Parameter $DmsPasswordName is empty (run make secrets)" }
+    if ($dmsPassword -match "'") { throw "Parameter $DmsPasswordName contains a quote" }
+    Invoke-Sql 'master' "IF SUSER_ID(N'dms') IS NULL CREATE LOGIN [dms] WITH PASSWORD = N'$dmsPassword', CHECK_EXPIRATION = OFF ELSE ALTER LOGIN [dms] WITH PASSWORD = N'$dmsPassword'; IF IS_SRVROLEMEMBER(N'sysadmin', N'dms') = 0 ALTER SERVER ROLE [sysadmin] ADD MEMBER [dms];" | Out-Null
+
+    # Prove it the way DMS will connect: the dms login, a password, over TCP 1433.
+    $builder = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
+    $builder['Data Source'] = 'tcp:localhost,1433'
+    $builder['User ID'] = 'dms'
+    $builder['Password'] = $dmsPassword
+    $builder['Connect Timeout'] = 30
+    $connection = New-Object System.Data.SqlClient.SqlConnection $builder.ConnectionString
+    $connection.Open()
+    try {
+        $command = $connection.CreateCommand()
+        $command.CommandText = "SELECT CONCAT('recovery=', d.recovery_model_desc, ' publish=', d.is_published,
+            ' adr=', d.is_accelerated_database_recovery_on, ' distributor=', (SELECT COUNT(*) FROM sys.servers WHERE is_distributor = 1),
+            ' mixed_auth=', 1 - CAST(SERVERPROPERTY('IsIntegratedSecurityOnly') AS int), ' sysadmin=', IS_SRVROLEMEMBER('sysadmin'),
+            ' full_backup=', (SELECT FORMAT(MAX(backup_finish_date), 'yyyy-MM-ddTHH:mm:ss') FROM msdb.dbo.backupset WHERE database_name = d.name AND type = 'D'))
+            FROM sys.databases AS d WHERE d.name = N'PurchaseDesk'"
+        $facts = [string]$command.ExecuteScalar()
+    } finally { $connection.Close() }
+    $dmsPassword = $null
+    $expected = 'recovery=FULL publish=1 adr=0 distributor=1 mixed_auth=1 sysadmin=1 full_backup='
+    if (-not $facts.StartsWith($expected) -or $facts.Length -le $expected.Length) { throw "DMS source not ready: $facts" }
+    $agent = (Get-Service -Name SQLSERVERAGENT).Status
+    if ($agent -ne 'Running') { throw "SQL Server Agent is $agent" }
+    Result 'dms-source' "$facts agent=$agent login=dms tcp=1433 restarted=$restarted status=PASS"
+
+    # ---------------------------------------------------------------- 8. nightly export: a scheduled task as Network Service
     $Step = 'export-task'
     & robocopy (Join-Path $Release 'export') $ExportDir /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Copying the export program failed (robocopy exit $LASTEXITCODE)" }
@@ -175,7 +249,7 @@ try {
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
     Result 'export-task' "task='$TaskName' daily_at=01:30 user='$TaskUser' status=PASS"
 
-    # ---------------------------------------------------------------- 8. smoke tests
+    # ---------------------------------------------------------------- 9. smoke tests
     $Step = 'smoke'
     $withKey = 0
     for ($attempt = 1; $attempt -le 10 -and $withKey -ne 200; $attempt++) {
@@ -196,7 +270,7 @@ try {
     if ($exitCode -ne 0 -or -not (Test-Path $exportFile)) { throw "Export task exit $exitCode, file present: $(Test-Path $exportFile)" }
     Result 'smoke' "api_with_key=$withKey api_without_key=$withoutKey served_by=$servedBy export_exit=$exitCode status=PASS"
 
-    # ---------------------------------------------------------------- 9. report
+    # ---------------------------------------------------------------- 10. report
     $os = Get-CimInstance Win32_OperatingSystem
     $freeMb = [math]::Round($os.FreePhysicalMemory / 1KB)
     $totalMb = [math]::Round($os.TotalVisibleMemorySize / 1KB)

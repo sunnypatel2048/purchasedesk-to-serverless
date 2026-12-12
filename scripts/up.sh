@@ -14,16 +14,18 @@ account="$(aws sts get-caller-identity --query Account --output text 2>/dev/null
   || fail "No AWS credentials. Run: aws sso login --profile <profile>, with AWS_PROFILE set."
 [[ -f "$ROOT/infra/bootstrap/backend.hcl" ]] \
   || fail "infra/bootstrap/backend.hcl is missing (see infra/bootstrap/README.md)."
-[[ "$(aws ssm describe-parameters --region "$REGION" --parameter-filters "Key=Name,Option=Equals,Values=$API_KEY_PARAMETER" \
-  --query 'length(Parameters)' --output text)" == "1" ]] \
-  || fail "The API key parameter $API_KEY_PARAMETER does not exist. Run: make secrets"
+for parameter in "$API_KEY_PARAMETER" "$DMS_PASSWORD_PARAMETER"; do
+  [[ "$(aws ssm describe-parameters --region "$REGION" --parameter-filters "Key=Name,Option=Equals,Values=$parameter" \
+    --query 'length(Parameters)' --output text)" == "1" ]] \
+    || fail "The parameter $parameter does not exist. Run: make secrets"
+done
 [[ "$(aws ec2 describe-images --region "$REGION" --owners self \
   --filters "Name=tag:Project,Values=$PROJECT" Name=tag:Layer,Values=image Name=state,Values=available \
   --query 'length(Images)' --output text)" -ge 1 ]] \
   || fail "No Windows image (tag Layer=image). Run: make image (about an hour)"
 aws s3api head-object --bucket "$PROJECT-artifacts-$account-$REGION" --key releases/legacy-latest.json >/dev/null 2>&1 \
   || fail "No legacy release (releases/legacy-latest.json). A merge to main that touches legacy/ or release.yml publishes one."
-note "credentials, backend config, API key, image and release: OK"
+note "credentials, backend config, secrets, image and release: OK"
 
 step "Terraform: platform layer (about 13 minutes: the VPC origin takes about 8, the server's boot about 10)"
 tf_init
