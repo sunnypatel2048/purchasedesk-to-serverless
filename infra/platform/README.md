@@ -7,13 +7,14 @@ left after `make down` shows up in `make leftovers`.
 | Module | Phase | What |
 |---|---|---|
 | [`network`](../modules/network) | 4.1 | VPC in two zones, private and database subnets, S3 and DynamoDB gateway endpoints, `ssm` and `ssmmessages` interface endpoints, no NAT ([ADR-0011](../../docs/adr/0011-private-network-without-nat.md)) |
-| [`legacy`](../modules/legacy) | 4.2 | The Windows server from the image, configured by a Systems Manager association that Terraform waits for ([ADR-0012](../../docs/adr/0012-legacy-server-configured-by-ssm.md)). Off with `legacy_enabled = false` |
+| [`legacy`](../modules/legacy) | 4.2 | The Windows server from the image, configured by a Systems Manager association that Terraform waits for ([ADR-0012](../../docs/adr/0012-legacy-server-configured-by-ssm.md)). Off with `legacy_enabled = false`. From Phase 5.2 its boot also prepares SQL Server as the AWS DMS source: full recovery, a full backup, a local distributor and the `dms` login |
 | [`database`](../modules/database) | 5.1 | Aurora PostgreSQL Serverless v2, 0 to 2 capacity units, pausing when idle, in the database subnets with no security group rules yet. RDS keeps the master password; the schema is applied by `make db-migrate` through the Data API ([ADR-0005](../../docs/adr/0005-aurora-postgresql-serverless-v2.md), [ADR-0013](../../docs/adr/0013-schema-migrations-through-the-data-api.md)) |
 | [`edge`](../modules/edge) | 4.3 | The front door: CloudFront distribution, VPC origin to the legacy server, the router function and its KeyValueStore, every route at legacy ([ADR-0004](../../docs/adr/0004-cloudfront-function-front-door.md)). Router unit tests: `make test-edge` |
 
 Later phases add DMS and the functions.
 
-The legacy server needs the API key parameter first: `make secrets` (once per AWS account). Its boot script's
+The legacy server needs its two parameters first, the API key and the DMS login's password: `make secrets` (once per
+AWS account, and again after Phase 5.2 to add the second). Its boot script's
 output, one `RESULT` line per step:
 
 ```bash

@@ -61,6 +61,12 @@ variable "legacy_api_key_parameter" {
   default     = "/purchasedesk/secrets/legacy-api-key"
 }
 
+variable "legacy_dms_password_parameter" {
+  description = "SecureString parameter with the dms SQL login's password (AWS DMS source), created by make secrets."
+  type        = string
+  default     = "/purchasedesk/secrets/dms-sqlserver-password"
+}
+
 # ---------------------------------------------------------------- target database (ADR-0005, ADR-0013)
 
 variable "database_engine_version" {

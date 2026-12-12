@@ -74,10 +74,11 @@ module "legacy" {
   instance_type     = var.legacy_instance_type
   sql_max_memory_mb = var.legacy_sql_max_memory_mb
 
-  artifact_bucket   = local.artifact_bucket
-  release_commit    = local.legacy_release_commit
-  release_files     = { for name, file in jsondecode(data.aws_s3_object.legacy_manifest[0].body).files : name => file.sha256 }
-  api_key_parameter = var.legacy_api_key_parameter
+  artifact_bucket        = local.artifact_bucket
+  release_commit         = local.legacy_release_commit
+  release_files          = { for name, file in jsondecode(data.aws_s3_object.legacy_manifest[0].body).files : name => file.sha256 }
+  api_key_parameter      = var.legacy_api_key_parameter
+  dms_password_parameter = var.legacy_dms_password_parameter
 
   # The endpoints must exist before the server boots, and on destroy the server goes first.
   depends_on = [module.network]

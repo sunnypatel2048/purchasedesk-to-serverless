@@ -32,15 +32,21 @@ data "aws_ec2_managed_prefix_list" "cloudfront" {
 }
 
 locals {
-  api_key_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter${var.api_key_parameter}"
+  parameter_arn_prefix = "arn:${data.aws_partition.current.partition}:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter"
+  # The only parameters the server may read: the API key, and the dms login's password (Phase 5.2).
+  secret_parameter_arns = [
+    "${local.parameter_arn_prefix}${var.api_key_parameter}",
+    "${local.parameter_arn_prefix}${var.dms_password_parameter}",
+  ]
 
   boot_script = templatefile("${path.module}/boot.ps1.tftpl", {
-    region            = var.region
-    bucket            = var.artifact_bucket
-    commit            = var.release_commit
-    files_json        = jsonencode(var.release_files)
-    api_key_parameter = var.api_key_parameter
-    sql_max_memory_mb = var.sql_max_memory_mb
+    region                 = var.region
+    bucket                 = var.artifact_bucket
+    commit                 = var.release_commit
+    files_json             = jsonencode(var.release_files)
+    api_key_parameter      = var.api_key_parameter
+    dms_password_parameter = var.dms_password_parameter
+    sql_max_memory_mb      = var.sql_max_memory_mb
   })
 }
 
@@ -114,13 +120,13 @@ data "aws_iam_policy_document" "legacy" {
   }
 
   statement {
-    sid       = "ReadTheApiKey"
+    sid       = "ReadItsSecrets"
     actions   = ["ssm:GetParameter"]
-    resources = [local.api_key_parameter_arn]
+    resources = local.secret_parameter_arns
   }
 
   # AmazonSSMManagedInstanceCore allows ssm:GetParameter(s) on every parameter, which would include the other
-  # project's secrets in this account. An explicit deny overrides it for everything but the API key.
+  # project's secrets in this account. An explicit deny overrides it for everything but the two above.
   statement {
     sid    = "NoOtherParameters"
     effect = "Deny"
@@ -130,7 +136,7 @@ data "aws_iam_policy_document" "legacy" {
       "ssm:GetParametersByPath",
       "ssm:GetParameterHistory",
     ]
-    not_resources = [local.api_key_parameter_arn]
+    not_resources = local.secret_parameter_arns
   }
 }
 

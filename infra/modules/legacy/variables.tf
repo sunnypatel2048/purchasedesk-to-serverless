@@ -68,6 +68,11 @@ variable "api_key_parameter" {
   type        = string
 }
 
+variable "dms_password_parameter" {
+  description = "SecureString parameter holding the dms SQL login's password, created by make secrets (never by Terraform)."
+  type        = string
+}
+
 variable "data_volume_gb" {
   description = "Size of the D: drive, where the legacy app logs and exports."
   type        = number
