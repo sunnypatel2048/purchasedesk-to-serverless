@@ -6,7 +6,8 @@
 # 1. Every migration applies to an empty database, and a second run applies nothing.
 # 2. The schema keeps the legacy rules that matter: case-insensitive supplier codes, the decision check, 8-byte row
 #    versions, explicit id values accepted (DMS copies them), and foreign keys enforced (DMS loads parents first,
-#    ADR-0014). The dms role can change the four tables' rows and its control schema, and nothing else.
+#    ADR-0014). The dms role can change the four tables' rows, the lag probe's heartbeat and its control schema,
+#    and nothing else; Aurora stamps each heartbeat's arrival.
 # 3. The runner refuses an applied migration that changed, dollar quoting, and a file without a final ';', and a
 #    failing migration leaves nothing behind.
 set -euo pipefail
@@ -54,7 +55,8 @@ assert "first run applies all $files" grep -q "RESULT migrations applied=$files 
 out="$(scripts/db-migrate.sh local)" || true
 assert "second run applies nothing" grep -q "RESULT migrations applied=0 skipped=$files status=OK" <<<"$out"
 tables="$(q "select string_agg(table_name, ',' order by table_name) from information_schema.tables where table_schema = 'purchasedesk'")"
-assert "four tables: $tables" test "$tables" == "audit_log,purchase_order_lines,purchase_orders,suppliers"
+assert "four tables and the lag probe's: $tables" \
+  test "$tables" == "audit_log,purchase_order_lines,purchase_orders,replication_heartbeat,suppliers"
 
 echo "== 2. Legacy rules the schema keeps"
 check   "supplier ACME" "insert into purchasedesk.suppliers (code, name) values ('ACME', 'Acme')"
@@ -78,6 +80,11 @@ as_dms_refused() { if qd "$2" >/dev/null 2>&1; then bad "$1"; else ok "$1"; fi; 
 as_dms "dms inserts a copied supplier" "insert into purchasedesk.suppliers (id, code, name) values (600, 'S600', 'From DMS')"
 as_dms "dms updates and deletes it" "update purchasedesk.suppliers set name = 'x' where id = 600; delete from purchasedesk.suppliers where id = 600"
 as_dms "dms creates its control tables in awsdms_control" "create table awsdms_control.awsdms_apply_exceptions (id int)"
+as_dms "dms copies a heartbeat row; Aurora stamps its arrival" \
+  "insert into purchasedesk.replication_heartbeat (id, sent_at) values (1, '2026-01-01 00:00:00.000')"
+assert "received_at is Aurora's clock, set as the row lands" \
+  test "$(q "select received_at > sent_at and received_at <= now() at time zone 'utc' from purchasedesk.replication_heartbeat where id = 1")" == t
+as_dms_refused "dms cannot change the heartbeat table" "alter table purchasedesk.replication_heartbeat add column x int"
 as_dms_refused "dms cannot read migrations.applied" "select * from migrations.applied"
 as_dms_refused "dms cannot create tables in purchasedesk" "create table purchasedesk.t_dms (id int)"
 as_dms_refused "dms cannot change the schema" "alter table purchasedesk.suppliers add column x int"

@@ -205,6 +205,10 @@ try {
     Invoke-Sql 'master' "IF NOT EXISTS (SELECT 1 FROM msdb.dbo.MSdistpublishers WHERE name = @@SERVERNAME) BEGIN DECLARE @me sysname = @@SERVERNAME; EXEC sp_adddistpublisher @publisher = @me, @distribution_db = N'distribution', @security_mode = 1, @working_directory = N'D:\ReplData'; END" | Out-Null
     Invoke-Sql 'master' "EXEC sp_replicationdboption @dbname = N'PurchaseDesk', @optname = N'publish', @value = N'true';" | Out-Null
 
+    # The lag probe's table (make lag inserts rows; DMS copies them to Aurora, which stamps their arrival). Not part of
+    # the application: the legacy app never reads it, and it goes with the server at decommissioning (ADR-0014).
+    Invoke-Sql 'PurchaseDesk' "IF OBJECT_ID(N'dbo.ReplicationHeartbeat', N'U') IS NULL CREATE TABLE dbo.ReplicationHeartbeat (Id int IDENTITY(1, 1) NOT NULL CONSTRAINT PK_ReplicationHeartbeat PRIMARY KEY, SentAt datetime2(3) NOT NULL CONSTRAINT DF_ReplicationHeartbeat_SentAt DEFAULT (SYSUTCDATETIME()));" | Out-Null
+
     # The dms login, with the password make secrets created. On a re-run the password is set again, so a changed
     # parameter takes effect.
     $dmsPassword = (Get-SSMParameter -Name $DmsPasswordName -WithDecryption $true -Region $Region).Value
@@ -225,12 +229,13 @@ try {
         $command.CommandText = "SELECT CONCAT('recovery=', d.recovery_model_desc, ' publish=', d.is_published,
             ' adr=', d.is_accelerated_database_recovery_on, ' distributor=', (SELECT COUNT(*) FROM sys.servers WHERE is_distributor = 1),
             ' mixed_auth=', 1 - CAST(SERVERPROPERTY('IsIntegratedSecurityOnly') AS int), ' sysadmin=', IS_SRVROLEMEMBER('sysadmin'),
+            ' heartbeat=', CASE WHEN OBJECT_ID(N'PurchaseDesk.dbo.ReplicationHeartbeat', N'U') IS NULL THEN 0 ELSE 1 END,
             ' full_backup=', (SELECT FORMAT(MAX(backup_finish_date), 'yyyy-MM-ddTHH:mm:ss') FROM msdb.dbo.backupset WHERE database_name = d.name AND type = 'D'))
             FROM sys.databases AS d WHERE d.name = N'PurchaseDesk'"
         $facts = [string]$command.ExecuteScalar()
     } finally { $connection.Close() }
     $dmsPassword = $null
-    $expected = 'recovery=FULL publish=1 adr=0 distributor=1 mixed_auth=1 sysadmin=1 full_backup='
+    $expected = 'recovery=FULL publish=1 adr=0 distributor=1 mixed_auth=1 sysadmin=1 heartbeat=1 full_backup='
     if (-not $facts.StartsWith($expected) -or $facts.Length -le $expected.Length) { throw "DMS source not ready: $facts" }
     $agent = (Get-Service -Name SQLSERVERAGENT).Status
     if ($agent -ne 'Running') { throw "SQL Server Agent is $agent" }

@@ -53,6 +53,10 @@ migrations before AWS DMS copies the data (Phase 5); these are the recommendatio
 | `OccurredAt datetime DEFAULT GETDATE()` | `occurred_at timestamp(3) DEFAULT (now() AT TIME ZONE 'utc')` | |
 | `Action varchar(30)`, `PurchaseOrderId int NULL`, `Actor nvarchar(100)`, `Detail nvarchar(1000)` | `action varchar(30)`, `purchase_order_id integer`, `actor varchar(100)`, `detail varchar(1000)` | Still no foreign key |
 
+Replicated but not application data: the lag probe's `dbo.ReplicationHeartbeat (Id, SentAt)`, created by the boot
+script, maps to `purchasedesk.replication_heartbeat (id, sent_at)`, whose `received_at` Aurora fills on arrival
+(migration 0003). `make verify` leaves it out, and it goes with replication.
+
 Not migrated: the seven stored procedures and the table-valued parameter type. Their rules move into tested C#
 ([ADR-0005](adr/0005-aurora-postgresql-serverless-v2.md)), so nothing is translated to PL/pgSQL.
 

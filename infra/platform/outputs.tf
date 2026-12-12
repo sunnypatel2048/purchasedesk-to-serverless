@@ -73,6 +73,11 @@ output "database_security_group_id" {
   value       = module.database.security_group_id
 }
 
+output "dms_lag_alarm_name" {
+  description = "The CloudWatch alarm on replication lag (make status shows its state)."
+  value       = try(module.dms[0].lag_alarm_name, null)
+}
+
 output "dms_task_arn" {
   description = "The DMS full-load-and-CDC task (created stopped; scripts/dms.sh starts it)."
   value       = try(module.dms[0].task_arn, null)

@@ -144,7 +144,7 @@ resource "aws_dms_endpoint" "target" {
 locals {
   # Legacy table -> target table, its place in the load (higher loads first: parents before children, so the
   # foreign keys hold without disabling them), and every column's new name. The same map as the column map in
-  # docs/sqlserver-to-postgresql.md.
+  # docs/sqlserver-to-postgresql.md, plus the lag probe's heartbeat (migration 0003; not application data).
   tables = {
     Suppliers = {
       target = "suppliers", load_order = 4
@@ -174,6 +174,10 @@ locals {
         Id    = "id", OccurredAt = "occurred_at", Action = "action", PurchaseOrderId = "purchase_order_id",
         Actor = "actor", Detail = "detail"
       }
+    }
+    ReplicationHeartbeat = {
+      target  = "replication_heartbeat", load_order = 0 # created by the boot script; received_at is Aurora's own
+      columns = { Id = "id", SentAt = "sent_at" }
     }
   }
 
@@ -247,4 +251,45 @@ resource "aws_dms_replication_task" "this" {
   tags = { Name = "${var.name}-full-load-and-cdc" }
 
   depends_on = [aws_cloudwatch_log_group.tasks]
+}
+
+# ---------------------------------------------------------------- alarms, to the bootstrap layer's alerts topic
+
+# A failed task: DMS sends its task events to EventBridge (AWS recommends this over DMS's own SNS subscriptions).
+# Not filtered on the task's ARN: this project runs one task, and a filter that never matched would fail silently.
+resource "aws_cloudwatch_event_rule" "task_failed" {
+  name        = "${var.name}-dms-task-failed"
+  description = "An AWS DMS replication task failed (ADR-0014)"
+  event_pattern = jsonencode({
+    source        = ["aws.dms"]
+    "detail-type" = ["DMS Replication Task State Change"]
+    detail        = { category = ["Failure"] }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "task_failed" {
+  rule = aws_cloudwatch_event_rule.task_failed.name
+  arn  = var.alerts_topic_arn
+}
+
+# High lag: changes waiting more than a minute to reach Aurora, for two 5-minute periods running. CDCLatencyTarget
+# includes the source side. DMS publishes it only while changes flow, so no data is not a breach. make lag measures
+# the lag directly.
+resource "aws_cloudwatch_metric_alarm" "lag" {
+  alarm_name          = "${var.name}-dms-replication-lag"
+  alarm_description   = "AWS DMS: changes took more than 60 seconds to reach Aurora for 10 minutes (ADR-0014; make lag)"
+  namespace           = "AWS/DMS"
+  metric_name         = "CDCLatencyTarget"
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 2
+  threshold           = 60
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  dimensions = {
+    ReplicationInstanceIdentifier = aws_dms_replication_instance.this.replication_instance_id
+    ReplicationTaskIdentifier     = element(split(":", aws_dms_replication_task.this.replication_task_arn), 6)
+  }
+  alarm_actions = [var.alerts_topic_arn]
+  ok_actions    = [var.alerts_topic_arn]
 }

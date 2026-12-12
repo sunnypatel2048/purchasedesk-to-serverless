@@ -67,3 +67,8 @@ variable "target_schema" {
   type        = string
   default     = "purchasedesk"
 }
+
+variable "alerts_topic_arn" {
+  description = "SNS topic for the task-failure and lag alarms (the bootstrap layer's alerts topic)"
+  type        = string
+}

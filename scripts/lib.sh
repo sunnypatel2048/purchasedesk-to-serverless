@@ -59,3 +59,56 @@ with_api_key() {
   rm -f "$file"
   return "$status"
 }
+
+# sqlserver_sql <instance id> <file with T-SQL> <output file>: runs the T-SQL against PurchaseDesk on the legacy
+# server through Systems Manager, as SYSTEM (as the boot script does), and writes sqlcmd's output, columns separated
+# by '|' and no headers. Returns 1, with SQL Server's error on stderr, if it did not succeed.
+sqlserver_sql() {
+  local instance=$1 sql=$2 out=$3 dir command_id status
+  dir="$(mktemp -d)"
+  {
+    printf '%s\n' "\$file = Join-Path \$env:TEMP ('purchasedesk-' + [guid]::NewGuid() + '.sql')"
+    printf '%s\n' "Set-Content -Path \$file -Encoding UTF8 -Value @'"
+    cat "$sql"
+    printf '%s\n' "'@"
+    printf '%s\n' "sqlcmd -S localhost -E -b -d PurchaseDesk -f 65001 -h -1 -W -s '|' -i \$file"
+    printf '%s\n' "\$code = \$LASTEXITCODE; Remove-Item \$file; exit \$code"
+  } > "$dir/script.ps1"
+  jq -n --rawfile script "$dir/script.ps1" '{commands: [$script]}' > "$dir/parameters.json"
+  command_id="$(aws ssm send-command --region "$REGION" --instance-ids "$instance" \
+    --document-name AWS-RunPowerShellScript --comment "${0##*/}" \
+    --parameters "file://$dir/parameters.json" --query Command.CommandId --output text)" || { rm -rf "$dir"; return 1; }
+  rm -rf "$dir"
+  aws ssm wait command-executed --region "$REGION" --command-id "$command_id" --instance-id "$instance" \
+    >/dev/null 2>&1 || true
+  status="$(aws ssm get-command-invocation --region "$REGION" --command-id "$command_id" --instance-id "$instance" \
+    --query Status --output text)"
+  aws ssm get-command-invocation --region "$REGION" --command-id "$command_id" --instance-id "$instance" \
+    --query StandardOutputContent --output text | tr -d '\r' > "$out"
+  if [[ "$status" != "Success" ]]; then
+    aws ssm get-command-invocation --region "$REGION" --command-id "$command_id" --instance-id "$instance" \
+      --query StandardErrorContent --output text >&2
+    return 1
+  fi
+}
+
+# dms_latency <task arn>: DMS's own lag figures, the latest of the last 15 minutes, as "source=<s> target=<s>"
+# ("none" when DMS published nothing: it publishes only while changes flow).
+dms_latency() {
+  local task_id instance metric value out=""
+  task_id="${1##*:}"
+  instance="$(aws dms describe-replication-tasks --region "$REGION" --filters Name=replication-task-arn,Values="$1" \
+    --query 'ReplicationTasks[0].ReplicationInstanceArn' --output text)"
+  instance="$(aws dms describe-replication-instances --region "$REGION" \
+    --filters Name=replication-instance-arn,Values="$instance" \
+    --query 'ReplicationInstances[0].ReplicationInstanceIdentifier' --output text)"
+  for metric in CDCLatencySource CDCLatencyTarget; do
+    value="$(aws cloudwatch get-metric-statistics --region "$REGION" --namespace AWS/DMS --metric-name "$metric" \
+      --dimensions Name=ReplicationInstanceIdentifier,Value="$instance" Name=ReplicationTaskIdentifier,Value="$task_id" \
+      --start-time "$(( $(date +%s) - 900 ))" --end-time "$(date +%s)" --period 60 --statistics Maximum \
+      --query 'sort_by(Datapoints, &Timestamp)[-1].Maximum' --output text)"
+    [[ "$value" == "None" || -z "$value" ]] && value="none" || value="${value%.0}"
+    out+="${metric#CDCLatency}=$value "
+  done
+  printf '%s' "${out% }" | tr '[:upper:]' '[:lower:]'
+}

@@ -50,7 +50,9 @@ make down      # about 17 minutes; ends with a leftovers report that must be emp
 `make up` also creates Aurora and applies the schema migrations in `database/migrations` through the RDS Data API
 ([ADR-0013](docs/adr/0013-schema-migrations-through-the-data-api.md)). Then AWS DMS copies the legacy data into it and keeps
 it current ([ADR-0014](docs/adr/0014-dms-replication-from-sql-server.md)), and `make verify` (which `make up` runs)
-compares the two databases: DMS's validation, then row counts and checksums per table. With no AWS, `make db-test`
+compares the two databases: DMS's validation, then row counts and checksums per table. `make lag` (also run by
+`make up`) times heartbeat rows from SQL Server to Aurora, and alarms email the alerts topic if the task fails or
+changes take over a minute to arrive. With no AWS, `make db-test`
 checks the migrations against PostgreSQL 17 in Docker, and `make verify-test` checks those checksums against SQL Server
 2019 and PostgreSQL 17.
 

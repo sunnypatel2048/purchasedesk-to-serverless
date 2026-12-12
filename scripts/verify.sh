@@ -12,7 +12,8 @@
 # CHECKSUM_AGG and md5 cannot be compared across engines, so this script defines one canonical text per row and each
 # database hashes the same bytes: every column in a fixed format, a "v" before each value and "n" for NULL (so NULL
 # and '' differ), columns joined by a tab, rows joined by a newline in primary key order, then SHA-256 over the
-# UTF-8 text. Only the hashes travel: SQL Server through Systems Manager, Aurora through the Data API.
+# UTF-8 text. Only the hashes travel: SQL Server through Systems Manager, Aurora through the Data API. The lag
+# probe's heartbeat table is left out: it is probe data, not application data.
 #
 # Each table is hashed whole and in blocks of 500 ids, so a difference names the id ranges to look at.
 # Run it when nothing is writing (or during the write freeze): a change still on its way through DMS is a difference.
@@ -142,38 +143,28 @@ compare() {
 
 # ---------------------------------------------------------------- against AWS
 
-dms_validation() { # 0 when every table is Validated with nothing failed or suspended; prints the table states
+# 0 when every table DMS copies (the lag probe's heartbeat too) is Validated, with nothing failed or suspended, and
+# every table in the spec is among them. Leaves the table states in $tmp/validation.
+dms_validation() {
   aws dms describe-table-statistics --region "$REGION" --replication-task-arn "$TASK_ARN" \
     --query 'TableStatistics[].[TableName, ValidationState, ValidationFailedRecords, ValidationSuspendedRecords]' \
     --output text | sort > "$tmp/validation"
-  awk -F'\t' '{ if ($2 != "Validated" || $3 != 0 || $4 != 0) bad = 1 } END { exit (NR == 4 && !bad) ? 0 : 1 }' \
+  # A table counts as seen under its SQL Server name or its Aurora name.
+  awk -F'\t' -v want="$(spec | awk '{ printf "%s:%s ", $2, $1 }')" '
+    { if ($2 != "Validated" || $3 != 0 || $4 != 0) bad = 1; seen[$1] = 1 }
+    END {
+      n = split(want, w, " ")
+      for (i = 1; i <= n; i++) { split(w[i], names, ":"); if (!(names[1] in seen) && !(names[2] in seen)) bad = 1 }
+      exit bad ? 1 : 0
+    }' \
     "$tmp/validation"
 }
 
-sqlserver_hashes() { # runs the query on the legacy server through Systems Manager, as SYSTEM (as the boot script does)
-  local command_id status
-  {
-    printf '%s\n' "\$file = Join-Path \$env:TEMP 'purchasedesk-verify.sql'"
-    printf '%s\n' "Set-Content -Path \$file -Encoding UTF8 -Value @'"
-    sql sqlserver
-    printf '%s\n' "'@"
-    printf '%s\n' "sqlcmd -S localhost -E -b -d PurchaseDesk -f 65001 -h -1 -W -s '|' -i \$file"
-    printf '%s\n' "\$code = \$LASTEXITCODE; Remove-Item \$file; exit \$code"
-  } > "$tmp/verify.ps1"
-  jq -n --rawfile script "$tmp/verify.ps1" '{commands: [$script]}' > "$tmp/parameters.json"
-  command_id="$(aws ssm send-command --region "$REGION" --instance-ids "$INSTANCE_ID" \
-    --document-name AWS-RunPowerShellScript --comment "make verify" \
-    --parameters "file://$tmp/parameters.json" --query Command.CommandId --output text)"
-  aws ssm wait command-executed --region "$REGION" --command-id "$command_id" --instance-id "$INSTANCE_ID" 2>/dev/null || true
-  status="$(aws ssm get-command-invocation --region "$REGION" --command-id "$command_id" --instance-id "$INSTANCE_ID" \
-    --query Status --output text)"
-  aws ssm get-command-invocation --region "$REGION" --command-id "$command_id" --instance-id "$INSTANCE_ID" \
-    --query StandardOutputContent --output text | tr -d '\r' | grep '|' | tr '|' '\t' > "$tmp/sqlserver"
-  [[ "$status" == "Success" && -s "$tmp/sqlserver" ]] || {
-    aws ssm get-command-invocation --region "$REGION" --command-id "$command_id" --instance-id "$INSTANCE_ID" \
-      --query StandardErrorContent --output text >&2
-    fail "The checksum query on SQL Server did not succeed (status $status)."
-  }
+sqlserver_hashes() {
+  sql sqlserver > "$tmp/query.sql"
+  sqlserver_sql "$INSTANCE_ID" "$tmp/query.sql" "$tmp/sqlserver.raw" \
+    || fail "The checksum query on SQL Server did not succeed."
+  grep '|' "$tmp/sqlserver.raw" | tr '|' '\t' > "$tmp/sqlserver" || fail "The checksum query on SQL Server returned nothing."
 }
 
 postgres_hashes() { # runs the query on Aurora through the Data API, with the cluster's managed secret

@@ -22,3 +22,8 @@ output "security_group_id" {
   description = "The replication instance's security group."
   value       = aws_security_group.dms.id
 }
+
+output "lag_alarm_name" {
+  description = "The CloudWatch alarm on replication lag"
+  value       = aws_cloudwatch_metric_alarm.lag.alarm_name
+}

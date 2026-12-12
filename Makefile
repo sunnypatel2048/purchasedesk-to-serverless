@@ -1,7 +1,7 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
 # Later phases add up, down, status, migrate and the rest.
 
-.PHONY: help up down status load db-migrate db-test verify verify-test lint-infra test-edge leftovers ruleset image secrets
+.PHONY: help up down status load db-migrate db-test verify verify-test lag lint-infra test-edge leftovers ruleset image secrets
 
 TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
 
@@ -28,6 +28,9 @@ db-test:  ## test the schema migrations and their runner against PostgreSQL 17 i
 
 verify:  ## compare SQL Server and Aurora: DMS validation, then row counts and checksums per table (make up runs it; needs make up)
 	scripts/verify.sh
+
+lag:  ## how long a change in SQL Server takes to reach Aurora: SAMPLES=5 heartbeats, and DMS's own figures (make up runs it; needs make up)
+	SAMPLES="$(SAMPLES)" scripts/lag.sh
 
 verify-test:  ## test make verify's checksums against SQL Server 2019 and PostgreSQL 17 in Docker (CI runs it too)
 	scripts/verify-test.sh
