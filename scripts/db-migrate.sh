@@ -98,7 +98,7 @@ case "$TRANSPORT" in
     deadline=$(( $(date +%s) + 300 ))
     until out="$(aurora_query 'select 1' 2>&1)"; do
       (( $(date +%s) < deadline )) || die "Aurora did not answer through the Data API within 5 minutes: $out"
-      note "waiting for Aurora: $(head -1 <<<"$out" | cut -c1-150)"
+      note "waiting for Aurora: $(grep -m1 . <<<"$out" | cut -c1-150)" # AWS CLI errors start with a blank line
       sleep 10
     done
     ;;
