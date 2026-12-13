@@ -174,12 +174,17 @@ heartbeats stayed `Validated` and `make verify` passed before and after `make la
 | New API without a token | 401 in 0 ms, the function never called | Access log: `missing: token not provided` | Phase 6.3 session |
 | 404 through API Gateway | No `Content-Type`, empty body: the same as the golden file | `curl -D -` | Phase 6.3 session |
 | `make down` with the functions | 22m54s (was 15 to 16 min): the functions' security group waited 21m06s for Lambda to release its network interfaces; leftovers clean | Script timer, Terraform log | Phase 6.3 session |
+| Parity on the deployed pair | 22 of 22 read golden files equal, new against legacy, and legacy equal to every golden file; `suppliers-no-api-key` reported as the known difference (401 on both sides, different bodies); 15 writes wait for Phase 8. `make parity` 15 s | `make parity`: each request through CloudFront, forced to each side with the override header, both credentials sent | Phase 6.4 session |
+| `Authorization` through CloudFront | Forwarded to API Gateway with CachingDisabled and AllViewerExceptHostHeader: 200 through the front door, as direct | `make parity`'s first check | Phase 6.4 session |
+| Parity catching a request that was not forced | With a wrong override token the router ignores the override, legacy answers both requests, and all 22 fail on `X-Served-By` (exit 1) | The checker run by hand with a wrong token | Phase 6.4 session |
+| `make up` and `make down`, second cycle with the functions | 17m05s (one run, no retries) and 23m05s (security group 21m25s); leftovers clean | Script timer | Phase 6.4 session |
 
 The 13.4 s first request is below API Gateway's 30-second limit but would not survive an Aurora resume (about 15 s)
 on top; Phase 6.6 measures cold starts properly. The functions log at system level `WARN`, which hides Lambda's
 `platform.report` (init duration, memory), so 6.6 lowers it to `INFO`.
 
-The deployed comparison, legacy and new side by side through the front door, is Phase 6.4 (`make parity`).
+Phase 6.5 had nothing to fix: the deployed pair showed no difference that local parity (Phase 6.2) had not already
+caught and fixed, and the one deliberate difference is recorded below.
 
 ## Behaviour differences caught
 
@@ -188,7 +193,7 @@ The deployed comparison, legacy and new side by side through the front door, is 
 | Phase 1.6 | Order line Sku longer than 40 characters | 500 "An error has occurred." (SQL Server 2629 on CU32; deadlock 1205 on RTM) | 400 (planned) |
 | Phase 4.3 | `Location` header of a create, through the front door | `http://ip-10-60-0-38.ec2.internal/api/purchase-orders/2001`: the server's private name, because CloudFront does not forward `Host` (ADR-0004) | A usable URL (planned); parity compares the path only |
 | Phase 6.1 | Search text containing `[...]` (`q=[a-c]`) | A `LIKE` character class: matches `a`, `b` or `c` | Plain text, as PostgreSQL's `ILIKE` has no character classes; `%` and `_` still match as before (behaviour map, row 3) |
-| Phase 6.2 | A request with no `X-Api-Key` (`suppliers-no-api-key`) | 401 `{"Message":"A valid X-Api-Key header is required."}` from the application | Rejected by API Gateway with Cognito before any function runs (Phase 6.3); the functions never see it |
+| Phase 6.2 | A request with no `X-Api-Key` (`suppliers-no-api-key`) | 401 `{"Message":"A valid X-Api-Key header is required."}` from the application | Rejected by API Gateway with Cognito before any function runs: 401 with API Gateway's own body when the token is missing (confirmed on the deployed pair, Phase 6.4); the functions never see it |
 
 ## List prices checked (not measurements)
 
