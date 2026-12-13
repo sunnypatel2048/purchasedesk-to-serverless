@@ -5,7 +5,8 @@
 #
 # terraform apply already waits for the legacy server's boot script (ADR-0012) and for CloudFront to deploy; this
 # script adds the pre-flight checks, Aurora's schema migrations (ADR-0013), starting DMS replication (ADR-0014),
-# checking that both databases hold the same rows, measuring the replication lag, and a test from the outside.
+# checking that both databases hold the same rows, measuring the replication lag, and tests from the outside: the
+# legacy app through the front door, and the new read functions through their API with a Cognito token.
 # Safe to rerun: apply converges, and a running DMS task is left alone.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
@@ -27,7 +28,14 @@ done
   || fail "No Windows image (tag Layer=image). Run: make image (about an hour)"
 aws s3api head-object --bucket "$PROJECT-artifacts-$account-$REGION" --key releases/legacy-latest.json >/dev/null 2>&1 \
   || fail "No legacy release (releases/legacy-latest.json). A merge to main that touches legacy/ or release.yml publishes one."
-note "credentials, backend config, secrets, image and release: OK"
+aws s3api head-object --bucket "$PROJECT-artifacts-$account-$REGION" --key releases/app-latest.json >/dev/null 2>&1 \
+  || fail "No app release (releases/app-latest.json). A merge to main that touches src/ publishes one (app-release.yml)."
+for parameter in "$USER_POOL_PARAMETER" "$CLIENT_ID_PARAMETER"; do
+  [[ "$(aws ssm describe-parameters --region "$REGION" --parameter-filters "Key=Name,Option=Equals,Values=$parameter" \
+    --query 'length(Parameters)' --output text)" == "1" ]] \
+    || fail "The parameter $parameter does not exist. Apply the bootstrap layer, then run: make secrets"
+done
+note "credentials, backend config, secrets, image and releases: OK"
 
 step "Terraform: platform layer (about 13 minutes: the VPC origin takes about 8, the server's boot about 10)"
 tf_init
@@ -54,8 +62,9 @@ url="$(tf_output front_door_url)"
 step "Through the front door: $url"
 # 200 with the key and X-Served-By: legacy, from the internet, over HTTPS.
 legacy_answers() {
-  curl -fsS -D - -o /dev/null --max-time 20 -H @"$API_KEY_HEADER" "$url/api/suppliers" | tr -d '\r' \
-    | grep -qi '^x-served-by: legacy$'
+  local headers
+  headers="$(curl -fsS -D - -o /dev/null --max-time 20 -H @"$API_KEY_HEADER" "$url/api/suppliers")" || return 1
+  grep -qi '^x-served-by: legacy$' <<<"${headers//$'\r'/}"
 }
 with_api_key wait_for 300 "200 with X-Served-By: legacy from $url" legacy_answers \
   || fail "The front door did not answer with the legacy app within 5 minutes."
@@ -64,6 +73,25 @@ without_key="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$url/api/su
 [[ "$without_key" == "401" ]] || fail "Without the key the front door answered $without_key, expected 401."
 note "without the key: 401"
 
+api="$(tf_output api_endpoint)"
+if [[ -n "$api" ]]; then
+  step "The new read path on its own: $api (ADR-0015)"
+  # 200 with a token and X-Served-By: new, from each function. The first request may wait for Aurora to resume.
+  new_answers() {
+    local headers
+    headers="$(curl -fsS -D - -o /dev/null --max-time 35 -H @"$TOKEN_HEADER" "$api$1")" || return 1
+    grep -qi '^x-served-by: new$' <<<"${headers//$'\r'/}"
+  }
+  for path in /api/suppliers /api/purchase-orders/4; do
+    with_token wait_for 180 "200 with X-Served-By: new from $path" new_answers "$path" \
+      || fail "The new API did not answer $path with a token within 3 minutes."
+    note "GET $path with a token: 200, X-Served-By: new"
+  done
+  without_token="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$api/api/suppliers")"
+  [[ "$without_token" == "401" ]] || fail "Without a token the new API answered $without_token, expected 401."
+  note "without a token: 401"
+fi
+
 instance="$(tf_output legacy_instance_id)"
 cat <<SUMMARY
 
@@ -71,6 +99,8 @@ cat <<SUMMARY
 Terraform finished at:  $tf_done
 Front door:             $url   (header X-Api-Key: the value of $API_KEY_PARAMETER)
 Legacy release:         $(tf_output legacy_release_commit)
+App release:            $(tf_output app_release_commit)
+New API (direct):       ${api:-none}   (header Authorization: Bearer <token>; scripts use with_token in scripts/lib.sh)
 Legacy server:          $instance
 Shell on the server:    aws ssm start-session --target $instance
 Database:               Aurora $(tf_output database_name) at $(tf_output database_endpoint) (inside the VPC; make db-migrate)

@@ -147,6 +147,14 @@ data "aws_iam_policy_document" "ci_plan_deny" {
     resources = ["*"]
   }
 
+  # Cognito returns an app client's secret with its description (ADR-0015). No Terraform layer manages app clients.
+  statement {
+    sid       = "DenyClientSecrets"
+    effect    = "Deny"
+    actions   = ["cognito-idp:DescribeUserPoolClient"]
+    resources = ["*"]
+  }
+
   # Other projects' Terraform state: never this project's business.
   statement {
     sid       = "DenyOtherProjectsState"

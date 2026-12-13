@@ -1,0 +1,254 @@
+# The new read path (Phase 6.3): the two read functions behind an API Gateway HTTP API (ADR-0006, ADR-0015).
+#
+#   caller --JWT--> API Gateway (Cognito authorizer, scope purchasedesk/read) --> Lambda in the private subnets
+#          --IAM token over TLS--> Aurora, as the function's own read-only database user
+#
+# The functions need nothing outside the VPC: the database token is signed locally with the role's credentials, and
+# their logs go out through Lambda itself. The code comes from releases/app/<commit>/ (app-release.yml).
+
+data "aws_caller_identity" "current" {}
+
+locals {
+  account_id = data.aws_caller_identity.current.account_id
+
+  # Each function: its database user (migration 0004) and the routes it serves.
+  functions = {
+    "suppliers-read" = {
+      database_user = "suppliers_read"
+      routes        = ["GET /api/suppliers", "GET /api/suppliers/{id}"]
+    }
+    "orders-read" = {
+      database_user = "orders_read"
+      routes        = ["GET /api/purchase-orders", "GET /api/purchase-orders/{id}"]
+    }
+  }
+
+  routes = merge([for function, f in local.functions : { for route in f.routes : route => function }]...)
+}
+
+# ---------------------------------------------------------------- network: out to Aurora 5432, nothing in
+
+resource "aws_security_group" "functions" {
+  name        = "${var.name}-functions"
+  description = "Read functions: out to Aurora 5432 only"
+  vpc_id      = var.vpc_id
+
+  tags = { Name = "${var.name}-functions" }
+}
+
+resource "aws_vpc_security_group_egress_rule" "to_aurora" {
+  security_group_id            = aws_security_group.functions.id
+  description                  = "Aurora PostgreSQL"
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+  referenced_security_group_id = var.database_security_group_id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "aurora_from_functions" {
+  security_group_id            = var.database_security_group_id
+  description                  = "PostgreSQL from the read functions"
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+  referenced_security_group_id = aws_security_group.functions.id
+}
+
+# ---------------------------------------------------------------- one role per function
+
+data "aws_iam_policy_document" "lambda_trust" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [local.account_id]
+    }
+  }
+}
+
+resource "aws_iam_role" "function" {
+  for_each = local.functions
+
+  name               = "${var.name}-${each.key}"
+  description        = "The ${each.key} function: its network interfaces, its logs, and sign-in as ${each.value.database_user}"
+  assume_role_policy = data.aws_iam_policy_document.lambda_trust.json
+}
+
+# Network interfaces in the VPC and writing its logs (AWS managed).
+resource "aws_iam_role_policy_attachment" "vpc_access" {
+  for_each = local.functions
+
+  role       = aws_iam_role.function[each.key].name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+}
+
+# A database token for its own user, and no other (ADR-0015).
+data "aws_iam_policy_document" "database" {
+  for_each = local.functions
+
+  statement {
+    sid       = "SignInAsItsOwnUser"
+    actions   = ["rds-db:connect"]
+    resources = ["arn:aws:rds-db:${var.region}:${local.account_id}:dbuser:${var.database_resource_id}/${each.value.database_user}"]
+  }
+}
+
+resource "aws_iam_role_policy" "database" {
+  for_each = local.functions
+
+  name   = "database-sign-in"
+  role   = aws_iam_role.function[each.key].id
+  policy = data.aws_iam_policy_document.database[each.key].json
+}
+
+# ---------------------------------------------------------------- functions
+
+# Created here, not by Lambda on first use, so make down removes them and the retention is set.
+resource "aws_cloudwatch_log_group" "function" {
+  #checkov:skip=CKV_AWS_158:The AWS managed key is enough for a demo; production would use a customer managed KMS key
+  #checkov:skip=CKV_AWS_338:Function logs are for debugging a session, kept a week
+  for_each = local.functions
+
+  name              = "/aws/lambda/${var.name}-${each.key}"
+  retention_in_days = var.log_retention_days
+}
+
+resource "aws_lambda_function" "this" {
+  #checkov:skip=CKV_AWS_50:X-Ray tracing arrives with the dashboard and alarms (Phase 9.2)
+  #checkov:skip=CKV_AWS_115:No reserved concurrency: it would come out of the account's small unreserved pool; API Gateway throttling caps load
+  #checkov:skip=CKV_AWS_116:Invoked synchronously by API Gateway, which returns the error; a dead-letter queue applies to async invokes
+  #checkov:skip=CKV_AWS_173:The environment holds no secrets (database host and user name); the AWS managed key encrypts it
+  #checkov:skip=CKV_AWS_272:Code integrity comes from the release: immutable keys by commit and SHA-256 checked in CI (ADR-0010)
+  for_each = local.functions
+
+  function_name = "${var.name}-${each.key}"
+  description   = "PurchaseDesk ${each.key} (release ${substr(var.release_commit, 0, 7)})"
+  role          = aws_iam_role.function[each.key].arn
+  runtime       = "dotnet10"
+  architectures = ["arm64"]
+  handler       = var.release_handlers["${each.key}.zip"]
+  memory_size   = 1024 # CPU scales with memory; cold starts are measured in Phase 6.6
+  timeout       = 30   # API Gateway's limit; an Aurora resume takes about 15 s
+
+  s3_bucket = var.artifact_bucket
+  s3_key    = "releases/app/${var.release_commit}/${each.key}.zip"
+
+  vpc_config {
+    subnet_ids         = var.subnet_ids
+    security_group_ids = [aws_security_group.functions.id]
+  }
+
+  environment {
+    variables = {
+      # No password: the user has none, and the function signs in with an IAM token (ADR-0015).
+      ConnectionStrings__PurchaseDesk = "Host=${var.database_endpoint};Port=${var.database_port};Database=${var.database_name};Username=${each.value.database_user}"
+      Database__IamAuthentication     = "true"
+    }
+  }
+
+  logging_config {
+    log_format            = "JSON"
+    log_group             = aws_cloudwatch_log_group.function[each.key].name
+    application_log_level = "INFO"
+    system_log_level      = "WARN"
+  }
+
+  depends_on = [
+    aws_iam_role_policy_attachment.vpc_access,
+    aws_iam_role_policy.database,
+  ]
+}
+
+# ---------------------------------------------------------------- API Gateway HTTP API
+
+resource "aws_apigatewayv2_api" "this" {
+  name          = "${var.name}-api"
+  description   = "PurchaseDesk new read path (behind the CloudFront front door)"
+  protocol_type = "HTTP"
+}
+
+# Cognito access tokens carry the app client in client_id, which API Gateway checks against the audience.
+resource "aws_apigatewayv2_authorizer" "cognito" {
+  api_id           = aws_apigatewayv2_api.this.id
+  name             = "cognito"
+  authorizer_type  = "JWT"
+  identity_sources = ["$request.header.Authorization"]
+
+  jwt_configuration {
+    issuer   = "https://cognito-idp.${var.region}.amazonaws.com/${var.user_pool_id}"
+    audience = [var.client_id]
+  }
+}
+
+resource "aws_apigatewayv2_integration" "function" {
+  for_each = local.functions
+
+  api_id                 = aws_apigatewayv2_api.this.id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = aws_lambda_function.this[each.key].invoke_arn
+  payload_format_version = "2.0"
+  timeout_milliseconds   = 30000
+}
+
+resource "aws_apigatewayv2_route" "this" {
+  for_each = local.routes
+
+  api_id               = aws_apigatewayv2_api.this.id
+  route_key            = each.key
+  target               = "integrations/${aws_apigatewayv2_integration.function[each.value].id}"
+  authorization_type   = "JWT"
+  authorizer_id        = aws_apigatewayv2_authorizer.cognito.id
+  authorization_scopes = ["${var.name}/read"]
+}
+
+resource "aws_lambda_permission" "api" {
+  for_each = local.functions
+
+  statement_id  = "AllowApiGateway"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.this[each.key].function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.this.execution_arn}/*/*"
+}
+
+resource "aws_cloudwatch_log_group" "access" {
+  #checkov:skip=CKV_AWS_158:The AWS managed key is enough for a demo; production would use a customer managed KMS key
+  #checkov:skip=CKV_AWS_338:Access logs are for debugging a session, kept a week
+  name              = "/aws/apigateway/${var.name}-api"
+  retention_in_days = var.log_retention_days
+}
+
+resource "aws_apigatewayv2_stage" "default" {
+  api_id      = aws_apigatewayv2_api.this.id
+  name        = "$default"
+  auto_deploy = true
+
+  default_route_settings {
+    throttling_rate_limit  = var.throttle_rate_limit
+    throttling_burst_limit = var.throttle_burst_limit
+  }
+
+  access_log_settings {
+    destination_arn = aws_cloudwatch_log_group.access.arn
+    format = jsonencode({
+      requestId         = "$context.requestId"
+      time              = "$context.requestTime"
+      ip                = "$context.identity.sourceIp"
+      route             = "$context.routeKey"
+      status            = "$context.status"
+      latencyMs         = "$context.responseLatency"
+      integrationMs     = "$context.integrationLatency"
+      integrationStatus = "$context.integrationStatus"
+      authorizerError   = "$context.authorizer.error"
+      integrationError  = "$context.integrationErrorMessage"
+      clientId          = "$context.authorizer.claims.client_id"
+      responseLength    = "$context.responseLength"
+      userAgent         = "$context.identity.userAgent"
+    })
+  }
+}

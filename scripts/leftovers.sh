@@ -11,7 +11,9 @@
 # CloudFront functions and KeyValueStores cannot carry tags, so they (and VPC origins) are also found by name, and so
 # are IAM roles and instance profiles: IAM is global and the tagging API does not list it. Aurora clusters and
 # instances are listed by name too, and so is the master user secret RDS manages for the cluster, and so is
-# everything of DMS's, including the task log group DMS may create on its own, and its alarms.
+# everything of DMS's, including the task log group DMS may create on its own, and its alarms. So are the read
+# functions, their HTTP API and both kinds of log group, and the network interfaces Lambda creates for the functions
+# in the VPC: Lambda owns and tags those, not this project, and deletes them up to about 20 minutes after the functions.
 #
 # Prints one line per check and a RESULT line; exits non-zero if anything is left or a check itself failed.
 set -euo pipefail
@@ -61,7 +63,11 @@ tagged_not_bootstrap() {
 still_exists() {
   local arn="$1" service resource type id out
   service="$(cut -d: -f3 <<<"$arn")"
-  if [[ "$service" == rds || "$service" == secretsmanager || "$service" == dms || "$service" == logs ]]; then
+  if [[ "$service" == apigateway ]]; then
+    type="apis"                                 # e.g. arn:aws:apigateway:us-east-1::/apis/a1b2c3/stages/$default
+    id="$(cut -d/ -f3 <<<"$arn")"
+  elif [[ "$service" == rds || "$service" == secretsmanager || "$service" == dms || "$service" == logs \
+       || "$service" == lambda ]]; then
     type="$(cut -d: -f6 <<<"$arn")"   # e.g. arn:aws:rds:us-east-1:<account>:cluster:purchasedesk
     id="$(cut -d: -f7- <<<"$arn")"
   else
@@ -81,6 +87,8 @@ still_exists() {
         --query 'VpcEndpoints[0].State' --output text 2>&1)"
       [[ "$out" =~ ^[Dd]eleted$ ]] && return 1 ;;
     cloudfront:distribution) out="$(aws cloudfront get-distribution --id "$id" 2>&1)" ;;
+    lambda:function)         out="$(aws lambda get-function --region "$REGION" --function-name "${id%%:*}" 2>&1)" ;;
+    apigateway:apis)         out="$(aws apigatewayv2 get-api --region "$REGION" --api-id "$id" 2>&1)" ;;
     cloudfront:vpcorigin)    out="$(aws cloudfront get-vpc-origin --id "$id" 2>&1)" ;;
     rds:cluster)             out="$(aws rds describe-db-clusters --region "$REGION" --db-cluster-identifier "$id" 2>&1)" ;;
     rds:db)                  out="$(aws rds describe-db-instances --region "$REGION" --db-instance-identifier "$id" 2>&1)" ;;
@@ -194,6 +202,31 @@ eventbridge_rules() {
   aws events list-rules --region "$REGION" --name-prefix "$PROJECT-" --query 'Rules[].Name' --output text
 }
 
+# The read functions, their HTTP API and their log groups, by name.
+lambda_functions() {
+  aws lambda list-functions --region "$REGION" \
+    --query "Functions[?starts_with(FunctionName, '$PROJECT-')].FunctionName" --output text
+}
+
+http_apis() {
+  aws apigatewayv2 get-apis --region "$REGION" --query "Items[?starts_with(Name, '$PROJECT-')].Name" --output text
+}
+
+app_log_groups() {
+  local prefix
+  for prefix in "/aws/lambda/$PROJECT-" "/aws/apigateway/$PROJECT-"; do
+    aws logs describe-log-groups --region "$REGION" --log-group-name-prefix "$prefix" \
+      --query 'logGroups[].logGroupName' --output text || return 1
+  done
+}
+
+# Lambda names its interfaces after the function; it deletes them on its own, after the function is gone.
+lambda_network_interfaces() {
+  aws ec2 describe-network-interfaces --region "$REGION" \
+    --filters "Name=description,Values=AWS Lambda VPC ENI-$PROJECT-*" \
+    --query 'NetworkInterfaces[].NetworkInterfaceId' --output text
+}
+
 # IAM is global: roles and instance profiles named <project>-*, except the bootstrap layer's CI roles.
 iam_roles() {
   aws iam list-roles \
@@ -223,6 +256,10 @@ check "DMS subnet groups (by name)" dms_subnet_groups
 check "DMS task log groups (by name)" dms_log_groups
 check "CloudWatch alarms (by name)" cloudwatch_alarms
 check "EventBridge rules (by name)" eventbridge_rules
+check "Lambda functions (by name)" lambda_functions
+check "Lambda network interfaces (by description)" lambda_network_interfaces
+check "HTTP APIs (by name)" http_apis
+check "function and API log groups (by name)" app_log_groups
 check "IAM roles (by name)" iam_roles
 check "IAM instance profiles (by name)" iam_instance_profiles
 

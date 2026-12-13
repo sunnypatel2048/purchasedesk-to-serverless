@@ -8,6 +8,11 @@ output "cluster_arn" {
   value       = aws_rds_cluster.this.arn
 }
 
+output "cluster_resource_id" {
+  description = "The cluster's resource ID (cluster-...): IAM database sign-in grants rds-db:connect on it, per user."
+  value       = aws_rds_cluster.this.cluster_resource_id
+}
+
 output "endpoint" {
   description = "The writer endpoint, inside the VPC."
   value       = aws_rds_cluster.this.endpoint

@@ -13,9 +13,20 @@ variable "legacy_private_dns" {
   type        = string
 }
 
-# Phase 6 adds the API Gateway origin and turns this on. Until then the router can never pick "new".
+# With this off the router can never pick "new", and the distribution has no such origin.
 variable "new_origin_enabled" {
   description = "Whether the router may send requests to the new (API Gateway) origin."
   type        = bool
   default     = false
+}
+
+variable "new_origin_domain" {
+  description = "The API Gateway HTTP API's host name (<id>.execute-api.<region>.amazonaws.com), when new_origin_enabled."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.new_origin_domain == "" || can(regex("^[a-z0-9]+\\.execute-api\\.[a-z0-9-]+\\.amazonaws\\.com$", var.new_origin_domain))
+    error_message = "An API Gateway host name, or empty."
+  }
 }

@@ -92,6 +92,56 @@ module "legacy" {
 # ---------------------------------------------------------------- the front door (ADR-0004)
 
 # Legacy is the only origin until Phase 6 adds API Gateway, so the front door exists while the legacy server does.
+# ---------------------------------------------------------------- new read path (ADR-0006, ADR-0015)
+
+# The release to deploy, as for legacy: the newest unless app_release_commit pins one.
+data "aws_s3_object" "app_latest" {
+  count = var.app_enabled && var.app_release_commit == "" ? 1 : 0
+
+  bucket = local.artifact_bucket
+  key    = "releases/app-latest.json"
+}
+
+locals {
+  app_release_commit = var.app_release_commit != "" ? var.app_release_commit : try(jsondecode(data.aws_s3_object.app_latest[0].body).commit, "")
+}
+
+data "aws_s3_object" "app_manifest" {
+  count = var.app_enabled ? 1 : 0
+
+  bucket = local.artifact_bucket
+  key    = "releases/app/${local.app_release_commit}/manifest.json"
+}
+
+# Not secrets: the pool's ID (bootstrap layer) and the callers' client ID (make secrets). The secret stays in Cognito.
+data "aws_ssm_parameter" "auth" {
+  for_each = var.app_enabled ? var.auth_parameters : {}
+
+  name = each.value
+}
+
+module "serverless" {
+  source = "../modules/serverless"
+  count  = var.app_enabled ? 1 : 0
+
+  name                       = var.project
+  region                     = var.region
+  vpc_id                     = module.network.vpc_id
+  subnet_ids                 = module.network.private_subnet_ids
+  database_security_group_id = module.database.security_group_id
+  database_endpoint          = module.database.endpoint
+  database_port              = module.database.port
+  database_name              = module.database.database_name
+  database_resource_id       = module.database.cluster_resource_id
+
+  artifact_bucket  = local.artifact_bucket
+  release_commit   = local.app_release_commit
+  release_handlers = { for name, file in jsondecode(data.aws_s3_object.app_manifest[0].body).files : name => file.handler }
+
+  user_pool_id = data.aws_ssm_parameter.auth["user_pool_id"].value
+  client_id    = data.aws_ssm_parameter.auth["client_id"].value
+}
+
 module "edge" {
   source = "../modules/edge"
   count  = var.legacy_enabled ? 1 : 0
@@ -99,6 +149,8 @@ module "edge" {
   name                = var.project
   legacy_instance_arn = module.legacy[0].instance_arn
   legacy_private_dns  = module.legacy[0].private_dns
+  new_origin_enabled  = var.app_enabled
+  new_origin_domain   = try(module.serverless[0].api_domain, "")
 }
 
 # ---------------------------------------------------------------- replication: SQL Server to Aurora (ADR-0014)

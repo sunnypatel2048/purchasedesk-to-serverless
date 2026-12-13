@@ -10,6 +10,10 @@ API_KEY_PARAMETER="/purchasedesk/secrets/legacy-api-key"
 DMS_PASSWORD_PARAMETER="/purchasedesk/secrets/dms-sqlserver-password"
 # shellcheck disable=SC2034 # used by the scripts that source this file
 DMS_AURORA_PASSWORD_PARAMETER="/purchasedesk/secrets/dms-aurora-password"
+# shellcheck disable=SC2034 # used by the scripts that source this file
+USER_POOL_PARAMETER="/purchasedesk/config/user-pool-id"
+# shellcheck disable=SC2034 # used by the scripts that source this file
+CLIENT_ID_PARAMETER="/purchasedesk/config/api-client-id"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TF_PLATFORM=(terraform -chdir="$ROOT/infra/platform")
 export AWS_PAGER=""
@@ -111,4 +115,36 @@ dms_latency() {
     out+="${metric#CDCLatency}=$value "
   done
   printf '%s' "${out% }" | tr '[:upper:]' '[:lower:]'
+}
+
+# with_token <command...>: runs the command with $TOKEN_HEADER naming a private file that holds
+# "Authorization: Bearer <access token>", for curl -H @file: a client credentials token for the new API (ADR-0015),
+# scope purchasedesk/read. The client secret is read from Cognito into a private file that curl reads its
+# credentials from; neither it nor the token appears on a command line or in the output.
+with_token() {
+  local dir pool client domain status
+  dir="$(mktemp -d)" # mode 700: only this user can read what goes in it
+  if ! {
+    pool="$(aws ssm get-parameter --region "$REGION" --name "$USER_POOL_PARAMETER" --query Parameter.Value --output text)" \
+      && client="$(aws ssm get-parameter --region "$REGION" --name "$CLIENT_ID_PARAMETER" --query Parameter.Value --output text)" \
+      && domain="$(aws cognito-idp describe-user-pool --region "$REGION" --user-pool-id "$pool" \
+        --query UserPool.Domain --output text)" \
+      && {
+        printf 'user = "%s:' "$client"
+        aws cognito-idp describe-user-pool-client --region "$REGION" --user-pool-id "$pool" --client-id "$client" \
+          --query UserPoolClient.ClientSecret --output text | tr -d '\n'
+        printf '"\n'
+      } > "$dir/curl.conf" \
+      && curl -fsS --max-time 20 -K "$dir/curl.conf" -d grant_type=client_credentials -d scope=purchasedesk/read \
+        "https://$domain.auth.$REGION.amazoncognito.com/oauth2/token" \
+        | jq -er '"Authorization: Bearer " + .access_token' > "$dir/header"
+  }; then
+    rm -rf "$dir"
+    return 1
+  fi
+  rm -f "$dir/curl.conf"
+  TOKEN_HEADER="$dir/header" "$@"
+  status=$?
+  rm -rf "$dir"
+  return "$status"
 }

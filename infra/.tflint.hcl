@@ -14,6 +14,6 @@ plugin "terraform" {
 # AWS-specific rules: invalid instance types, deprecated arguments.
 plugin "aws" {
   enabled = true
-  version = "0.43.0"
+  version = "0.50.0"
   source  = "github.com/terraform-linters/tflint-ruleset-aws"
 }
