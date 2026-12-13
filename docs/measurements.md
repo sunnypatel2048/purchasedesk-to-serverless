@@ -180,11 +180,41 @@ heartbeats stayed `Validated` and `make verify` passed before and after `make la
 | `make up` and `make down`, second cycle with the functions | 17m05s (one run, no retries) and 23m05s (security group 21m25s); leftovers clean | Script timer | Phase 6.4 session |
 
 The 13.4 s first request is below API Gateway's 30-second limit but would not survive an Aurora resume (about 15 s)
-on top; Phase 6.6 measures cold starts properly. The functions log at system level `WARN`, which hides Lambda's
-`platform.report` (init duration, memory), so 6.6 lowers it to `INFO`.
+on top; Phase 6.6 measures cold starts properly (below). The functions logged at system level `WARN`, which hides
+Lambda's `platform.report` (init duration, memory); 6.6 lowered it to `INFO`.
 
 Phase 6.5 had nothing to fix: the deployed pair showed no difference that local parity (Phase 6.2) had not already
 caught and fixed, and the one deliberate difference is recorded below.
+
+## Phase 6.6: cold starts, with and without SnapStart (2026-12-13)
+
+Both functions at 1024 MB, arm64, .NET 10 managed runtime, app release `88d0072`. Each round of `make coldstart`
+publishes a fresh version of each function, wakes Aurora through the old one, then sends 5 concurrent requests that
+each read the database; every request found no environment and started one. Figures from Lambda's `platform.report`
+records, as the median of each round's 5 cold starts (range over 2 rounds × 2 functions = 20 cold starts a mode).
+
+| What | SnapStart off | SnapStart on | How |
+|---|---|---|---|
+| Init (off) or restore (on) | 342 to 487 ms (max 508) | 607 to 646 ms (max 816) | `initDurationMs`, `restoreDurationMs` |
+| First request's duration | 1.56 to 2.05 s | 1.55 to 1.81 s | `durationMs` of the cold request |
+| Cold start in all | 1.95 to 2.55 s (max 2.60) | 2.15 to 2.50 s (max 2.63) | Init or restore + first duration |
+| Seen by the client | 2.24 to 2.88 s | 2.34 to 2.74 s | `curl` from a Mac, direct to `execute-api` |
+| A warm request | 4 to 7 ms | (same) | `durationMs` |
+
+| What | Result | How | When |
+|---|---|---|---|
+| A burst against a warm environment | No cold start: 5 requests arrived about 9 ms apart and one environment answered all in 4 to 7 ms each. `make coldstart` now publishes a fresh version to measure, then points `live` back and deletes it (Terraform's next plan showed no drift) | `platform.report`, `platform.start` | Phase 6.6 session |
+| First request after `make up` | `suppliers-read`: init 360 ms, then 8.2 s for the request | `platform.report` | Phase 6.6 session |
+| SnapStart on arm64 for `dotnet10` | Accepted. Publishing both functions with snapshots: 56 s of Terraform; `make up` again 2m40s | Terraform log | Phase 6.6 session |
+| The snapshot's init | 0.70 to 0.89 s (start-up plus the warm-up requests), run several times per version | `platform.initReport`, `initializationType` `snap-start` | Phase 6.6 session |
+| `make coldstart` | 1m05s off, 2m35s on (each fresh version waits for its snapshot) | Script timer | Phase 6.6 session |
+| `make up` and `make down` | 17m29s and 23m21s (the functions' security group 21m36s); leftovers clean | Script timer | Phase 6.6 session |
+
+SnapStart does not pay here: starting this app on .NET 10 takes about 0.4 s and restoring a snapshot about 0.6 s. Most
+of a cold start is the first request, about 1.6 s: the first database connection (credentials, IAM token, TLS to
+Aurora) and the request path running for the first time. The warm-up before a snapshot stops short of the database on
+purpose, so SnapStart does not touch that cost. The decision is
+[ADR-0016](adr/0016-managed-runtime-without-snapstart.md).
 
 ## Behaviour differences caught
 

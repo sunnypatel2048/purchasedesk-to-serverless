@@ -13,7 +13,8 @@ to patch, and let each slice of the API move independently. The team's language 
 - ASP.NET Core minimal APIs hosted with `Amazon.Lambda.AspNetCoreServer.Hosting`, so the same code runs
   locally with `dotnet run`. Data access with Npgsql and Dapper.
 - Managed runtime `dotnet10`, arm64.
-- Cold starts are measured, then SnapStart and Native AOT are evaluated; that choice gets its own record.
+- Cold starts are measured, then SnapStart and Native AOT are evaluated; that choice gets its own record:
+  [ADR-0016](0016-managed-runtime-without-snapstart.md), the managed runtime without SnapStart.
 
 ## Consequences
 
