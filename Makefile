@@ -1,9 +1,13 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
 # Later phases add up, down, status, migrate and the rest.
 
-.PHONY: help up down status load db-migrate db-test verify verify-test lag lint-infra test-edge leftovers ruleset image secrets
+.PHONY: help up down status load db-migrate db-test verify verify-test lag dev-db dev-db-down app-test run-suppliers run-orders lint-infra test-edge leftovers ruleset image secrets
 
 TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
+
+# The local PostgreSQL that make dev-db fills with the legacy seed (a fixed local password; 127.0.0.1 only).
+DEV_DB_PORT ?= 55432
+DEV_DB = Host=127.0.0.1;Port=$(DEV_DB_PORT);Database=purchasedesk;Username=postgres;Password=purchasedesk-dev
 
 help:  ## list the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -34,6 +38,22 @@ lag:  ## how long a change in SQL Server takes to reach Aurora: SAMPLES=5 heartb
 
 verify-test:  ## test make verify's checksums against SQL Server 2019 and PostgreSQL 17 in Docker (CI runs it too)
 	scripts/verify-test.sh
+
+dev-db:  ## PostgreSQL 17 in Docker with exactly the legacy seed (copied from SQL Server 2019, checked by checksums); left running
+	DEV_DB_PORT="$(DEV_DB_PORT)" scripts/dev-db.sh
+
+dev-db-down:  ## remove the make dev-db container
+	scripts/dev-db.sh --down
+
+app-test:  ## build the new functions and run their unit and integration tests against make dev-db (CI runs it too)
+	DEV_DB_PORT="$(DEV_DB_PORT)" scripts/dev-db.sh
+	cd src && PURCHASEDESK_TEST_DB="$(DEV_DB)" dotnet test --solution PurchaseDesk.slnx
+
+run-suppliers:  ## the suppliers-read function on http://127.0.0.1:5101, against make dev-db
+	cd src && ConnectionStrings__PurchaseDesk="$(DEV_DB)" dotnet run --project PurchaseDesk.SuppliersRead --urls http://127.0.0.1:5101
+
+run-orders:  ## the orders-read function on http://127.0.0.1:5102, against make dev-db
+	cd src && ConnectionStrings__PurchaseDesk="$(DEV_DB)" dotnet run --project PurchaseDesk.OrdersRead --urls http://127.0.0.1:5102
 
 lint-infra:  ## terraform fmt, tflint, Checkov and packer validate over infra/ (the same checks CI runs)
 	terraform fmt -check -recursive infra

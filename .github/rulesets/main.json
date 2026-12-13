@@ -24,6 +24,7 @@
       "parameters": {
         "strict_required_status_checks_policy": false,
         "required_status_checks": [
+          { "context": "app passed", "integration_id": 15368 },
           { "context": "infra passed", "integration_id": 15368 },
           { "context": "legacy passed", "integration_id": 15368 },
           { "context": "legacy/ and golden/ are frozen", "integration_id": 15368 }

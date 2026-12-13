@@ -96,6 +96,8 @@ instead. Each later phase adds to this file.
   in `awsdms_control`; it has no superuser, ownership or DDL rights and cannot read `migrations.applied`
   (`make db-test` checks each). Foreign keys stay on during the load: tables load parents first, so DMS needs no
   `session_replication_role` and no `rds_superuser` ([ADR-0014](adr/0014-dms-replication-from-sql-server.md)).
+- `make dev-db` runs PostgreSQL in Docker with a fixed, non-secret local password, listening on 127.0.0.1 only; it
+  holds the synthetic seed data and nothing else. The deployed functions use IAM database authentication (Phase 6.3).
 - `make verify` only reads: on SQL Server through a Systems Manager command run as SYSTEM (as the boot script is),
   on Aurora through the Data API with the cluster's managed secret. Only row counts and hashes come back.
 - `make lag` writes only heartbeat rows (a number and a time) to `dbo.ReplicationHeartbeat`, a table the boot script

@@ -1,0 +1,81 @@
+# The new system's code (src/): build, unit tests, and integration tests against PostgreSQL 17 holding exactly the
+# legacy seed (make app-test, which copies it from SQL Server 2019 in Docker and checks the copy by checksums).
+#
+# Runs on every pull request so "app passed" can be a required check (.github/rulesets/main.json); the test job only
+# does work when the new code, the migrations, the legacy schema and seed, or these scripts changed. A skipped job
+# counts as passed.
+name: app
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "database/**"
+      - "legacy/database/0[0-2]-*.sql"
+      - "scripts/dev-db.sh"
+      - "scripts/verify.sh"
+      - ".github/workflows/app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: detect app changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read # list the pull request's changed files
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            app:
+              - 'src/**'
+              - 'database/**'
+              - 'legacy/database/0[0-2]-*.sql'
+              - 'scripts/dev-db.sh'
+              - 'scripts/verify.sh'
+              - '.github/workflows/app.yml'
+
+  test:
+    name: Build and test the functions (PostgreSQL 17, legacy seed)
+    needs: changes
+    # Pushes to main and manual runs always test; pull requests only when the new code or its data changed.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.app == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Unit and integration tests (same as make app-test)
+        run: make app-test
+
+  passed:
+    name: app passed
+    needs: [changes, test]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Nothing failed or was cancelled
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$NEEDS"
