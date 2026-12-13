@@ -4,10 +4,11 @@
 #   make lag              (make up runs it after make verify; SAMPLES=5 by default)
 #
 # Inserts heartbeat rows into dbo.ReplicationHeartbeat on SQL Server, 2 seconds apart, each stamped with SQL Server's
-# clock (sent_at). DMS copies them to purchasedesk.replication_heartbeat, where Aurora stamps each row's arrival with
-# its own clock (received_at, migration 0003). Both clocks are AWS's synchronised time, so received_at - sent_at is
-# the lag itself: the time Systems Manager and the Data API take does not count. DMS's own figures, CDCLatencySource
-# and CDCLatencyTarget, are printed alongside. Uses the current AWS credentials.
+# clock (sent_at, a datetime: to the nearest 1/300 s). DMS copies them to purchasedesk.replication_heartbeat, where
+# Aurora stamps each row's arrival with its own clock (received_at, migration 0003). Both clocks are AWS's
+# synchronised time, so received_at - sent_at is the lag itself: the time Systems Manager and the Data API take does
+# not count. DMS's own figures, CDCLatencySource and CDCLatencyTarget, are printed alongside. Uses the current AWS
+# credentials.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
@@ -60,7 +61,8 @@ fi
 
 # 3. The lag of each, then the median and the maximum.
 lag="extract(epoch from received_at - sent_at)::float8"
-aurora "select id::text, to_char(sent_at, 'HH24:MI:SS.MS'), to_char(received_at, 'HH24:MI:SS.MS'), to_char($lag, 'FM990.000')
+aurora "select id::text as heartbeat, to_char(sent_at, 'HH24:MI:SS.MS'), to_char(received_at, 'HH24:MI:SS.MS'),
+          to_char($lag, 'FM990.000')
         from purchasedesk.replication_heartbeat where id between $first and $last order by id" \
   | while IFS=$'\t' read -r id sent received seconds; do
       note "heartbeat $id: sent $sent, in Aurora $received (UTC), lag $seconds s"

@@ -48,7 +48,9 @@ instance in the private subnets, created and destroyed with every session (`repl
   `dbo.ReplicationHeartbeat` on SQL Server, stamped with SQL Server's clock; DMS copies them as a fifth table, and
   Aurora stamps each arrival with its own clock (`received_at`, a column DMS does not write). Both clocks are AWS's
   synchronised time, so the difference is the lag itself, without the probe's own round trips. A probe table keeps
-  application rows, and their `rowversion`, untouched. An EventBridge rule on DMS task `Failure` events and a
+  application rows, and their `rowversion`, untouched. `SentAt` is `datetime`, like the application's columns:
+  DMS validation reported every `datetime2(3)` value as mismatched (`.702` against `.702000`), while `datetime`
+  values copied by ongoing replication validate. An EventBridge rule on DMS task `Failure` events and a
   CloudWatch alarm on `CDCLatencyTarget` over 60 seconds for two 5-minute periods (missing data is not a breach)
   notify the bootstrap layer's alerts topic.
 - **Encrypted connections** to both databases (`ssl_mode = require`). The two security group rules admit the

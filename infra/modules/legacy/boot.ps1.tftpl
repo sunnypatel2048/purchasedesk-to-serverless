@@ -207,7 +207,9 @@ try {
 
     # The lag probe's table (make lag inserts rows; DMS copies them to Aurora, which stamps their arrival). Not part of
     # the application: the legacy app never reads it, and it goes with the server at decommissioning (ADR-0014).
-    Invoke-Sql 'PurchaseDesk' "IF OBJECT_ID(N'dbo.ReplicationHeartbeat', N'U') IS NULL CREATE TABLE dbo.ReplicationHeartbeat (Id int IDENTITY(1, 1) NOT NULL CONSTRAINT PK_ReplicationHeartbeat PRIMARY KEY, SentAt datetime2(3) NOT NULL CONSTRAINT DF_ReplicationHeartbeat_SentAt DEFAULT (SYSUTCDATETIME()));" | Out-Null
+    # SentAt is datetime, like the application's columns: DMS validation reports every datetime2(3) value as
+    # mismatched ('.702' against '.702000'). datetime rounds to 1/300 s, at most 3 ms, well under the lag measured.
+    Invoke-Sql 'PurchaseDesk' "IF OBJECT_ID(N'dbo.ReplicationHeartbeat', N'U') IS NULL CREATE TABLE dbo.ReplicationHeartbeat (Id int IDENTITY(1, 1) NOT NULL CONSTRAINT PK_ReplicationHeartbeat PRIMARY KEY, SentAt datetime NOT NULL CONSTRAINT DF_ReplicationHeartbeat_SentAt DEFAULT (GETUTCDATE()));" | Out-Null
 
     # The dms login, with the password make secrets created. On a re-run the password is set again, so a changed
     # parameter takes effect.

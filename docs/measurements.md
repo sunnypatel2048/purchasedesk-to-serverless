@@ -139,6 +139,24 @@ connection test: changing an endpoint's password starts a DMS test of its own, s
 No full `make up` from nothing was timed in this session. The task log held 882 lines, all informational. DMS
 publishes its latency metrics only every 5 minutes while idle, so a lag figure needs a probe that makes a change.
 
+## Phases 5.4 and 5.5: verification and replication lag (2026-12-12)
+
+| Measurement | Value | How | Evidence |
+|---|---|---|---|
+| `make up` from nothing, with DMS, verification and the lag probe | 16m48s and 16m46s (two builds) | Script timer | Phase 5.4/5.5 session |
+| `make verify` | PASS in 21 to 29 s: DMS validation clean, then counts and SHA-256 equal on all four tables (50, 2,000, 8,109, 3,482 rows) | `scripts/verify.sh` | Phase 5.4/5.5 session |
+| Replication lag, SQL Server to Aurora (5 heartbeats, 2 s apart) | Median 0.145 to 0.514 s, maximum 0.150 to 0.536 s; 1.219 s for the first heartbeat after the task started | `make lag`: Aurora's arrival time minus SQL Server's send time, four runs | Phase 5.4/5.5 session |
+| DMS `CDCLatencySource` / `CDCLatencyTarget` | 0 s, or nothing published in the last 15 minutes | CloudWatch, maximum per minute | Phase 5.4/5.5 session |
+| Lag alarm to email | ALARM email received after `set-alarm-state`; one OK email when the alarm is created | CloudWatch alarm history, inbox | Phase 5.4/5.5 session |
+| Task-failure rule | Matches a DMS `Failure` event, not a `StateChange` | `aws events test-event-pattern` | Phase 5.4/5.5 session |
+| `make status` | Replication section shows DMS's latency (`source=0 target=0`) and the lag alarm's state (`OK`) | `scripts/dms.sh status` | Phase 5.4/5.5 session |
+| `make down` | 15m07s and 15m40s; leftovers clean, alarms and rules included | Script timer | Phase 5.4/5.5 session |
+
+The first build's heartbeat used `datetime2(3)`. DMS copied every row, but its validation reported each one as
+mismatched (`.702` against `.702000`), so `make verify` failed once `make lag` had run. An audit row inserted with
+the application's `datetime` type stayed `Validated`, so the heartbeat now uses `datetime`. On the rebuild, 10
+heartbeats stayed `Validated` and `make verify` passed before and after `make lag`.
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
