@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Amazon.RDS.Util;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using PurchaseDesk.Domain;
@@ -17,6 +18,14 @@ public static class ReadApi
 {
     /// <summary>The connection string's name: ConnectionStrings__PurchaseDesk in the environment.</summary>
     public const string ConnectionStringName = "PurchaseDesk";
+
+    /// <summary>
+    /// Database__IamAuthentication=true in the environment: sign in with an IAM token instead of a password (on AWS).
+    /// </summary>
+    public const string IamAuthenticationSetting = "Database:IamAuthentication";
+
+    /// <summary>A token lasts 15 minutes; Npgsql asks for a new one well before that.</summary>
+    private static readonly TimeSpan TokenRefresh = TimeSpan.FromMinutes(10);
 
     /// <summary>The legacy API's answer to anything unexpected, as ASP.NET Web API writes it.</summary>
     public const string ErrorMessage = "An error has occurred.";
@@ -35,9 +44,14 @@ public static class ReadApi
         });
 
         // Read when first needed, so tests and Lambda can supply the connection string after this point.
-        builder.Services.AddSingleton(services => CreateDataSource(
-            services.GetRequiredService<IConfiguration>().GetConnectionString(ConnectionStringName)
-            ?? throw new InvalidOperationException($"ConnectionStrings:{ConnectionStringName} is not set.")));
+        builder.Services.AddSingleton(services =>
+        {
+            var configuration = services.GetRequiredService<IConfiguration>();
+            return CreateDataSource(
+                configuration.GetConnectionString(ConnectionStringName)
+                ?? throw new InvalidOperationException($"ConnectionStrings:{ConnectionStringName} is not set."),
+                configuration.GetValue<bool>(IamAuthenticationSetting));
+        });
         builder.Services.AddSingleton<SupplierQueries>();
         builder.Services.AddSingleton<PurchaseOrderQueries>();
         return builder;
@@ -75,12 +89,29 @@ public static class ReadApi
     /// The connection pool. Aurora Serverless v2 resumes from a pause in about 15 seconds, which is Npgsql's default
     /// connect timeout, so the first request after a pause would fail: the timeout is 30 seconds unless the
     /// connection string sets another.
+    /// <para>
+    /// With IAM authentication (ADR-0015) the connection string holds no password: the user has none. Npgsql asks
+    /// for a fresh token every 10 minutes, signed locally with the function role's credentials (no network call, so
+    /// no NAT or endpoint is needed), and Aurora accepts it only over TLS.
+    /// </para>
     /// </summary>
-    public static NpgsqlDataSource CreateDataSource(string connectionString)
+    public static NpgsqlDataSource CreateDataSource(string connectionString, bool iamAuthentication = false)
     {
         var builder = new NpgsqlDataSourceBuilder(connectionString);
+        var settings = builder.ConnectionStringBuilder;
         if (!connectionString.Contains("timeout", StringComparison.OrdinalIgnoreCase))
-            builder.ConnectionStringBuilder.Timeout = 30;
+            settings.Timeout = 30;
+        if (iamAuthentication)
+        {
+            if (!string.IsNullOrEmpty(settings.Password))
+                throw new InvalidOperationException("IAM authentication: the connection string must not hold a password.");
+            if (settings.SslMode is SslMode.Disable or SslMode.Allow or SslMode.Prefer)
+                settings.SslMode = SslMode.Require;
+            var (host, port, user) = (settings.Host!, settings.Port, settings.Username!);
+            builder.UsePeriodicPasswordProvider(
+                async (_, _) => await RDSAuthTokenGenerator.GenerateAuthTokenAsync(host, port, user),
+                TokenRefresh, TimeSpan.FromSeconds(5));
+        }
         return builder.Build();
     }
 }

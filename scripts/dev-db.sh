@@ -8,7 +8,9 @@
 # golden files were recorded from: SQL Server 2019 in Docker loads legacy/database (schema and seed), each table is
 # exported row by row with FOR JSON (NULLs included, rowversion as hex), and PostgreSQL loads it after our migrations, as DMS
 # would. scripts/verify.sh's checksums then prove the two databases hold the same rows. The SQL Server container is
-# removed at the end. The PostgreSQL password is a fixed local one: the port listens on 127.0.0.1 only.
+# removed at the end. The PostgreSQL password is a fixed local one: the port listens on 127.0.0.1 only. The read
+# functions' users get the same local password, so the tests run each function as its own user, as on AWS (where
+# they have no password and sign in with IAM).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERIFY="$ROOT/scripts/verify.sh"
@@ -51,8 +53,12 @@ echo "Loading the legacy schema and seed into SQL Server, and the migrations int
 for script in 00-create-database.sql 01-schema.sql 02-seed.sql; do
   ss -i "/repo/legacy/database/$script" >/dev/null
 done
+pg -c "create role rds_iam" >/dev/null # predefined on RDS only (migration 0004)
 for migration in "$ROOT"/database/migrations/*.sql; do
   pg -f "/repo/database/migrations/${migration##*/}" >/dev/null
+done
+for role in suppliers_read orders_read; do
+  pg -c "alter role $role password '$PASSWORD'" >/dev/null
 done
 
 # One FOR JSON query per table, from verify.sh's column spec (so a new column cannot be missed): each column under
@@ -96,5 +102,6 @@ cat <<EOF
 
 PostgreSQL is running in the container $POSTGRES. Connection string for the functions and the tests:
   Host=127.0.0.1;Port=$PORT;Database=purchasedesk;Username=postgres;Password=$PASSWORD
+The functions' own users (as on AWS, but with this local password): suppliers_read and orders_read.
 Remove it with: make dev-db-down
 EOF

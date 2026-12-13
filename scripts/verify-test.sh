@@ -47,6 +47,7 @@ ss -Q 'SELECT 1' >/dev/null || { echo "SQL Server did not start"; docker logs "$
 echo "Loading the legacy schema into SQL Server and the migrations into PostgreSQL"
 ss -i /repo/legacy/database/00-create-database.sql >/dev/null
 ss -i /repo/legacy/database/01-schema.sql >/dev/null
+pg -c "create role rds_iam" >/dev/null # predefined on RDS only (migration 0004)
 for migration in "$ROOT"/database/migrations/*.sql; do
   pg -f "/repo/database/migrations/${migration##*/}" >/dev/null
 done
