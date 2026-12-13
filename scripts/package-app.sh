@@ -24,6 +24,7 @@ functions=("suppliers-read:PurchaseDesk.SuppliersRead" "orders-read:PurchaseDesk
 
 rm -rf "$out"
 mkdir -p "$out"
+out="$(cd "$out" && pwd)" # absolute: zip runs from inside each function's publish folder
 staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
 
