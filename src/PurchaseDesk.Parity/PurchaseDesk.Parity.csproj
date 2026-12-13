@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- How "equivalent" is checked (ADR-0009): golden files, and responses compared after normalising only what
+       cannot repeat. Used by the parity tests now and by make parity against the deployed pair (Phase 6.4). -->
+</Project>

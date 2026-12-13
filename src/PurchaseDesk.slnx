@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="PurchaseDesk.Domain/PurchaseDesk.Domain.csproj" />
   <Project Path="PurchaseDesk.Hosting/PurchaseDesk.Hosting.csproj" />
+  <Project Path="PurchaseDesk.Parity/PurchaseDesk.Parity.csproj" />
   <Project Path="PurchaseDesk.SuppliersRead/PurchaseDesk.SuppliersRead.csproj" />
   <Project Path="PurchaseDesk.OrdersRead/PurchaseDesk.OrdersRead.csproj" />
   <Project Path="PurchaseDesk.Tests/PurchaseDesk.Tests.csproj" />

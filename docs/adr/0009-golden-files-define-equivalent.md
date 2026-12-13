@@ -27,6 +27,8 @@ against without running it.
 ## Consequences
 
 - "Equivalent" has a precise, reviewable meaning; the Phase 6 parity tests compare the new API with these files.
+  The comparison lives in `src/PurchaseDesk.Parity`, and `GoldenParityTests` places every golden file in exactly one
+  group: compared now, waiting for its function, or a listed difference.
 - Traits are visible in the files themselves: PascalCase names, four-decimal money, `T00:00:00` on date-only values,
   `.997`/`.003` milliseconds, NULL-first sorting, the collation's supplier order, Windows-1252 and CRLF in the export.
 - Some legacy behaviour is a defect the new system will not copy. Each such difference is listed and justified
