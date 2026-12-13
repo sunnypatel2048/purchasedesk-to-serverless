@@ -1,7 +1,7 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
 # Later phases add up, down, status, migrate and the rest.
 
-.PHONY: help up down status load db-migrate db-test verify verify-test lag parity coldstart dev-db dev-db-down app-test package-app run-suppliers run-orders lint-infra test-edge leftovers ruleset image secrets
+.PHONY: help up down status load db-migrate db-test verify verify-test lag parity coldstart shift rollback dev-db dev-db-down app-test package-app run-suppliers run-orders lint-infra test-edge leftovers ruleset image secrets
 
 TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
 
@@ -38,6 +38,12 @@ lag:  ## how long a change in SQL Server takes to reach Aurora: SAMPLES=5 heartb
 
 parity:  ## every read golden request through the front door to legacy and to new, compared (ADR-0009; needs make up)
 	scripts/parity.sh
+
+shift:  ## move read traffic at the front door: ROUTE=suppliers-list|suppliers-get|orders-search|orders-get|reads PCT=0-100 (needs make up)
+	ROUTE="$(ROUTE)" PCT="$(PCT)" scripts/shift.sh
+
+rollback:  ## every route back to legacy and the write freeze cleared, timed at the edge (before the write cutover only)
+	scripts/rollback.sh
 
 coldstart:  ## cold starts of the new functions: BURST=5 concurrent requests each, Lambda's init or restore time (needs make up)
 	BURST="$(BURST)" scripts/coldstart.sh

@@ -174,3 +174,111 @@ with_override() {
   rm -f "$file"
   return "$status"
 }
+
+# ---------------------------------------------------------------- front door weights (make shift, make rollback)
+
+# The read routes by the names make shift takes, as the router keys them (infra/modules/edge/router.js.tftpl).
+# shellcheck disable=SC2034 # used by the scripts that source this file
+READ_ROUTE_NAMES="suppliers-list suppliers-get orders-search orders-get"
+# shellcheck disable=SC2034 # used by the scripts that source this file
+WRITE_ROUTE_KEYS="POST:/api/purchase-orders POST:/api/purchase-orders/{id}/approve POST:/api/purchase-orders/{id}/reject"
+
+# route_key <name>: the router's key for a read route name; nothing (status 1) for anything else.
+route_key() {
+  case "$1" in
+    suppliers-list) echo "GET:/api/suppliers" ;;
+    suppliers-get) echo "GET:/api/suppliers/{id}" ;;
+    orders-search) echo "GET:/api/purchase-orders" ;;
+    orders-get) echo "GET:/api/purchase-orders/{id}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# route_path <name>: a request on that route that every seed answers with 200.
+route_path() {
+  case "$1" in
+    suppliers-list) echo "/api/suppliers" ;;
+    suppliers-get) echo "/api/suppliers/1" ;;
+    orders-search) echo "/api/purchase-orders" ;;
+    orders-get) echo "/api/purchase-orders/4" ;;
+    *) return 1 ;;
+  esac
+}
+
+# client_bucket <client id>: the router's bucket (0-99) for a client; it goes to new when bucket < weight. The same
+# arithmetic as bucket() in router.js.tftpl, and pinned by BUCKET_PINS, which router.test.mjs checks too.
+client_bucket() {
+  local id=$1 h=2166136 c i
+  for (( i = 0; i < ${#id}; i++ )); do
+    printf -v c '%d' "'${id:i:1}"
+    h=$(( (h * 16777199 + c) % 16777213 ))
+  done
+  h=$(( h ^ (h >> 13) ))
+  h=$(( (h * 40503) % 16777213 ))
+  h=$(( h ^ (h >> 11) ))
+  echo $(( h % 100 ))
+}
+
+BUCKET_PINS="shift-check-1=13 shift-check-2=44 shift-check-20=22 c-1=46 c-2=67 203.0.113.7=11 k6-vu-17=97"
+
+# check_bucket_pins: fails unless client_bucket still agrees with the router (both are checked against BUCKET_PINS).
+check_bucket_pins() {
+  local pin
+  for pin in $BUCKET_PINS; do
+    [[ "$(client_bucket "${pin%=*}")" == "${pin#*=}" ]] \
+      || fail "client_bucket ${pin%=*} is not ${pin#*=}: scripts/lib.sh and the router's hash have drifted apart."
+  done
+}
+
+# kvs_value <store arn> <key>: a key's value, or nothing if it is missing.
+kvs_value() {
+  aws cloudfront-keyvaluestore get-key --kvs-arn "$1" --key "$2" --query Value --output text 2>/dev/null || true
+}
+
+# kvs_put <store arn> <JSON list of {"Key","Value"}>: every key in one write, or none. The store's ETag guards
+# against a write in between; on a clash it reads the ETag again and tries once more.
+kvs_put() {
+  local etag attempt
+  for attempt in 1 2; do
+    etag="$(aws cloudfront-keyvaluestore describe-key-value-store --kvs-arn "$1" --query ETag --output text)" \
+      || return 1
+    aws cloudfront-keyvaluestore update-keys --kvs-arn "$1" --if-match "$etag" --puts "$2" >/dev/null && return 0
+    (( attempt == 1 )) && note "the store changed in between; trying again"
+  done
+  return 1
+}
+
+# EDGE_CLIENTS: the client IDs make shift and make rollback check the front door with.
+EDGE_CLIENTS=20
+
+# edge_mismatches <front door url> <route name> <weight> <curl args...>: sends the route's request once for each of
+# shift-check-1 to shift-check-$EDGE_CLIENTS, all at once, and prints how many did not answer 200 from the side the
+# router's hash predicts at that weight (0: the nearest edge has the weight).
+edge_mismatches() {
+  local url=$1 name=$2 weight=$3 dir i expected got bad=0 pids=""
+  shift 3
+  dir="$(mktemp -d)"
+  for (( i = 1; i <= EDGE_CLIENTS; i++ )); do
+    curl -s -o /dev/null --max-time 35 -w '%{http_code} %header{x-served-by}' "$@" -H "X-Client-Id: shift-check-$i" \
+      "$url$(route_path "$name")" > "$dir/$i" 2>/dev/null &
+    pids+=" $!"
+  done
+  # Each curl by its PID: a bare wait would also wait for log_to's tee.
+  for i in $pids; do wait "$i" || true; done
+  for (( i = 1; i <= EDGE_CLIENTS; i++ )); do
+    if (( $(client_bucket "shift-check-$i") < weight )); then expected=new; else expected=legacy; fi
+    got="$(cat "$dir/$i")"
+    [[ "$got" == "200 $expected" ]] || bad=$((bad + 1))
+  done
+  rm -rf "$dir"
+  echo "$bad"
+}
+
+# expected_new <weight>: how many of the check clients the router sends to new at that weight.
+expected_new() {
+  local i n=0
+  for (( i = 1; i <= EDGE_CLIENTS; i++ )); do
+    (( $(client_bucket "shift-check-$i") < $1 )) && n=$((n + 1))
+  done
+  echo "$n"
+}
