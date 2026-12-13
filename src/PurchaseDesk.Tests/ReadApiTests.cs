@@ -64,6 +64,19 @@ public class ReadApiTests(ReadApiFixture api) : IClassFixture<ReadApiFixture>
 
     private static JsonElement Json(string body) => JsonDocument.Parse(body).RootElement;
 
+    [Theory]
+    [InlineData("/api/suppliers/47", HttpStatusCode.OK)]
+    [InlineData("/api/purchase-orders/999999", HttpStatusCode.NotFound)]
+    [InlineData("/api/purchase-orders?pageSize=101", HttpStatusCode.BadRequest)]
+    public async Task Every_answer_says_it_came_from_the_new_side(string path, HttpStatusCode expected)
+    {
+        Assert.SkipWhen(ReadApiFixture.ConnectionString is null, "PURCHASEDESK_TEST_DB is not set (make app-test sets it)");
+        var client = path.StartsWith("/api/suppliers") ? api.Suppliers : api.Orders;
+        var response = await client.GetAsync(path, TestContext.Current.CancellationToken);
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Equal("new", Assert.Single(response.Headers.GetValues(ReadApi.ServedByHeader)));
+    }
+
     [Fact]
     public async Task Supplier_list_is_in_legacy_collation_order()
     {

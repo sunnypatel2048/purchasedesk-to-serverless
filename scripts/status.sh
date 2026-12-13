@@ -76,6 +76,20 @@ else
 fi
 [[ -n "$distributions" ]] && printf '  distribution: %s\n' "$distributions"
 
+printf '\nNew read path (Lambda behind API Gateway)\n'
+api="$(tf_output api_endpoint)"
+if [[ -n "$api" ]]; then
+  # shellcheck disable=SC2016 # expanded by the inner shell, which has TOKEN_HEADER
+  code="$(with_token bash -c 'curl -s -o /dev/null -w "%{http_code}" --max-time 35 -H @"$TOKEN_HEADER" "$0/api/suppliers"' "$api")"
+  printf '  %s   GET /api/suppliers with a token: %s\n' "$api" "${code:-no answer}"
+  printf '  release: %s\n' "$(tf_output app_release_commit)"
+  aws lambda list-functions --region "$REGION" \
+    --query "Functions[?starts_with(FunctionName, '$PROJECT-')].[FunctionName,Runtime,MemorySize,LastModified]" \
+    --output text 2>/dev/null | awk -F'\t' '{ printf "  function %-28s %s, %s MB, deployed %s\n", $1, $2, $3, $4 }'
+else
+  printf '  none\n'
+fi
+
 printf '\nDatabase (Aurora PostgreSQL Serverless v2)\n'
 cluster="$(aws rds describe-db-clusters --region "$REGION" --db-cluster-identifier "$PROJECT" \
   --query 'DBClusters[0].[Status,EngineVersion]' --output text 2>/dev/null)"

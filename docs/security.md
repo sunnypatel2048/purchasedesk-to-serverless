@@ -10,7 +10,8 @@ instead. Each later phase adds to this file.
 - **No apply role.** CI can plan and upload releases; only a person applies infrastructure.
 - **The plan role has `ReadOnlyAccess`**, because `terraform plan` refreshes every resource type it manages. Explicit
   denies stop it reading secrets in Parameter Store (this project's and the other project's in the account), any
-  Secrets Manager value, and the other project's Terraform state.
+  Secrets Manager value, any Cognito app client (whose description includes its secret), and the other project's
+  Terraform state.
   Production would scope the read permissions to the resource types actually managed.
 - **The push role** can only write and read under `releases/` in the artifact bucket, and only jobs on `main` can
   assume it.
@@ -72,7 +73,7 @@ instead. Each later phase adds to this file.
 ## Database
 
 - Aurora sits in the database subnets, which have no route to the internet. Its security group admits the DMS
-  replication instance only (Phase 5.3); the functions are added in Phase 6. Nothing else can connect.
+  replication instance and the read functions only. Nothing else can connect.
 - No database password in code, configuration or Terraform state: RDS creates the master password in Secrets
   Manager and rotates it. Storage is encrypted with the AWS managed key.
 - The functions sign in with IAM database authentication ([ADR-0015](adr/0015-function-identity-iam-database-and-cognito.md)):
@@ -123,6 +124,23 @@ instead. Each later phase adds to this file.
 - Accepted: the default `cloudfront.net` certificate (no TLS 1.2 minimum without a custom domain), no access logs,
   no WAF (about $5 a month), HTTP between CloudFront and IIS inside the VPC. Production would use a custom domain
   with `TLSv1.2_2021`, logging, WAF and a certificate on IIS.
+
+## New read path (functions and API)
+
+- **Who may call it**: machines with a Cognito client credentials token carrying the `purchasedesk/read` scope,
+  checked by API Gateway's JWT authorizer (issuer, audience = the app client, expiry, scope) before any function runs.
+  Tokens last 60 minutes. The app client's secret is generated and kept by Cognito: `make secrets` creates the client
+  and stores only its ID; scripts read the secret into a private file to fetch a token, and neither appears on a
+  command line or in logs ([ADR-0015](adr/0015-function-identity-iam-database-and-cognito.md)).
+- **The functions** run in the private subnets with no route to the internet. Their security group admits nothing
+  and allows out only PostgreSQL 5432 to Aurora. Each has its own role: network interfaces, its own log group, and
+  `rds-db:connect` for its own database user only. Their environment holds the database host and user name, never a
+  password.
+- **The API** throttles at 200 requests a second (burst 100), a cost cap above any planned load test. Access logs
+  (route, status, latency, client ID, never the token) and function logs are kept 7 days.
+- Accepted: the API's own `execute-api` URL is reachable directly as well as through CloudFront (a token is needed
+  either way); no X-Ray yet (Phase 9.2); the AWS managed keys for logs and the functions' environment. Production
+  would accept only CloudFront (a private integration or a WAF rule) and use customer managed keys.
 
 ## Known limitations
 

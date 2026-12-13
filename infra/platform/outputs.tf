@@ -78,6 +78,21 @@ output "dms_lag_alarm_name" {
   value       = try(module.dms[0].lag_alarm_name, null)
 }
 
+output "app_release_commit" {
+  description = "The app release the functions run."
+  value       = var.app_enabled ? local.app_release_commit : null
+}
+
+output "api_endpoint" {
+  description = "The HTTP API's own URL. Callers use the front door; scripts use this to test the new side alone."
+  value       = try(module.serverless[0].api_endpoint, null)
+}
+
+output "app_function_names" {
+  description = "The read functions."
+  value       = try(module.serverless[0].function_names, [])
+}
+
 output "dms_task_arn" {
   description = "The DMS full-load-and-CDC task (created stopped; scripts/dms.sh starts it)."
   value       = try(module.dms[0].task_arn, null)

@@ -11,7 +11,8 @@ traffic keeps flowing.
 > **Status:** Phase 5 complete. Each session runs the legacy application on AWS behind a CloudFront front door,
 > with its data replicated to Aurora PostgreSQL by AWS DMS, verified by checksums, and its lag measured (`make up`,
 > about 17 minutes; `make down`, about 15, ending with an empty leftovers report). Now: the new read path (Phase 6),
-> whose two read functions run locally against PostgreSQL holding the legacy data.
+> whose two read functions run locally against PostgreSQL holding the legacy data and, in a session, on Lambda
+> behind API Gateway and Cognito, with no traffic routed to them yet.
 
 ## The migration, in order
 
@@ -55,6 +56,10 @@ make up        # about 13 minutes; ends with the legacy app answering over HTTPS
 make status    # what is running and roughly what it costs (about $0.13 an hour, plus Aurora while awake)
 make down      # about 17 minutes; ends with a leftovers report that must be empty
 ```
+
+`make up` also deploys the newest app release as two Lambda functions behind an API Gateway HTTP API, which accepts
+Cognito client credentials tokens ([ADR-0015](docs/adr/0015-function-identity-iam-database-and-cognito.md)), and checks
+each answers with a token and refuses without one. The front door has the API as a second origin, at 0% of traffic.
 
 `make up` also creates Aurora and applies the schema migrations in `database/migrations` through the RDS Data API
 ([ADR-0013](docs/adr/0013-schema-migrations-through-the-data-api.md)). Then AWS DMS copies the legacy data into it and keeps

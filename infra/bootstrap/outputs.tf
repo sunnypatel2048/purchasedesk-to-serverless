@@ -20,6 +20,11 @@ output "ci_role_arns" {
   }
 }
 
+output "token_url" {
+  description = "Cognito's OAuth token endpoint for the new API's clients (client credentials grant)."
+  value       = "https://${aws_cognito_user_pool_domain.clients.domain}.auth.${var.region}.amazoncognito.com/oauth2/token"
+}
+
 output "alerts_topic_arn" {
   description = "SNS topic for CloudWatch alarm notifications (used by the platform layer)."
   value       = aws_sns_topic.alerts.arn

@@ -3,7 +3,13 @@
 Persistent AWS resources that outlive every `make down`: the Terraform state bucket, the release artifact bucket,
 the GitHub Actions OIDC roles, the alerts topic (its policy lets this project's CloudWatch alarms and EventBridge
 rules publish), and the two account roles AWS DMS requires by name
-(`dms-vpc-role`, `dms-cloudwatch-logs-role`; [ADR-0014](../../docs/adr/0014-dms-replication-from-sql-server.md)). Applied by hand, rarely; CI only plans it.
+(`dms-vpc-role`, `dms-cloudwatch-logs-role`; [ADR-0014](../../docs/adr/0014-dms-replication-from-sql-server.md)), and
+the Cognito user pool that issues the new API's tokens: a Lite pool with no users, a domain for its token endpoint
+and the `purchasedesk/read` scope ([ADR-0015](../../docs/adr/0015-function-identity-iam-database-and-cognito.md)).
+Applied by hand, rarely; CI only plans it.
+
+The pool's app client is not here: Terraform would keep its secret in state. `make secrets`, run after this layer
+is applied, creates it and stores only its client ID in `/purchasedesk/config/api-client-id`.
 
 It reads, but never manages, the account's GitHub OIDC provider, which belongs to another project's bootstrap
 layer ([ADR-0007](../../docs/adr/0007-terraform-three-layers.md)).

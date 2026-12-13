@@ -126,6 +126,23 @@ resource "aws_cloudfront_distribution" "this" {
     }
   }
 
+  # The new side (Phase 6): API Gateway over HTTPS. The router picks it per request; Host is not forwarded
+  # (AllViewerExceptHostHeader), so API Gateway sees its own name. Its 30-second limit matches the read timeout.
+  dynamic "origin" {
+    for_each = var.new_origin_enabled ? [var.new_origin_domain] : []
+    content {
+      origin_id   = "new"
+      domain_name = origin.value
+      custom_origin_config {
+        http_port              = 80
+        https_port             = 443
+        origin_protocol_policy = "https-only"
+        origin_ssl_protocols   = ["TLSv1.2"]
+        origin_read_timeout    = 30
+      }
+    }
+  }
+
   default_cache_behavior {
     target_origin_id           = "legacy" # the router may switch the origin per request
     viewer_protocol_policy     = "https-only"

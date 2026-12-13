@@ -73,6 +73,37 @@ variable "legacy_dms_password_parameter" {
   default     = "/purchasedesk/secrets/dms-sqlserver-password"
 }
 
+# ---------------------------------------------------------------- new read path (ADR-0006, ADR-0015)
+
+variable "app_enabled" {
+  description = "Run the new read functions behind API Gateway, and give the front door its \"new\" origin."
+  type        = bool
+  default     = true
+}
+
+variable "app_release_commit" {
+  description = "Pin an app release by commit; empty means the newest (releases/app-latest.json)."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.app_release_commit == "" || can(regex("^[0-9a-f]{40}$", var.app_release_commit))
+    error_message = "Empty, or a full 40-character commit SHA."
+  }
+}
+
+variable "auth_parameters" {
+  description = "Non-secret parameters naming the Cognito user pool (bootstrap layer) and the callers' app client (make secrets)."
+  type = object({
+    user_pool_id = string
+    client_id    = string
+  })
+  default = {
+    user_pool_id = "/purchasedesk/config/user-pool-id"
+    client_id    = "/purchasedesk/config/api-client-id"
+  }
+}
+
 # ---------------------------------------------------------------- target database (ADR-0005, ADR-0013)
 
 variable "database_engine_version" {

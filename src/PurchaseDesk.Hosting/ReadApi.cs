@@ -57,6 +57,8 @@ public static class ReadApi
         return builder;
     }
 
+    public const string ServedByHeader = "X-Served-By";
+
     public static WebApplication Build(WebApplicationBuilder builder)
     {
         var app = builder.Build();
@@ -66,6 +68,9 @@ public static class ReadApi
         // anything else is a 500 with Web API's generic message, and the details go to the log only.
         app.Use(async (context, next) =>
         {
+            // Which side answered, as the legacy server's X-Served-By: legacy: load tests through the front door
+            // count requests per side with it. Golden files do not record it, so parity is unaffected.
+            context.Response.Headers[ServedByHeader] = "new";
             try
             {
                 await next(context);
