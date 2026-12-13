@@ -1,6 +1,8 @@
 # The new system's code (src/): build, unit tests, and integration tests against PostgreSQL 17 holding exactly the
 # legacy seed (make app-test, which copies it from SQL Server 2019 in Docker and checks the copy by checksums).
 #
+# The parity tests compare every read golden file (golden/api) with the functions' answers (ADR-0009).
+#
 # Runs on every pull request so "app passed" can be a required check (.github/rulesets/main.json); the test job only
 # does work when the new code, the migrations, the legacy schema and seed, or these scripts changed. A skipped job
 # counts as passed.
@@ -13,6 +15,7 @@ on:
     paths:
       - "src/**"
       - "database/**"
+      - "golden/api/**"
       - "legacy/database/0[0-2]-*.sql"
       - "scripts/dev-db.sh"
       - "scripts/verify.sh"
@@ -47,6 +50,7 @@ jobs:
             app:
               - 'src/**'
               - 'database/**'
+              - 'golden/api/**'
               - 'legacy/database/0[0-2]-*.sql'
               - 'scripts/dev-db.sh'
               - 'scripts/verify.sh'

@@ -157,12 +157,25 @@ mismatched (`.702` against `.702000`), so `make verify` failed once `make lag` h
 the application's `datetime` type stayed `Validated`, so the heartbeat now uses `datetime`. On the rebuild, 10
 heartbeats stayed `Validated` and `make verify` passed before and after `make lag`.
 
+## Phases 6.1 and 6.2: the read functions and local parity (2026-12-13)
+
+| What | Result | How | When |
+|---|---|---|---|
+| `make dev-db` | About 20 s; 4 of 4 tables match SQL Server 2019 by `verify.sh`'s checksums, identical to the AWS DMS copy's | Script timer, `verify.sh` | Phase 6.1 |
+| `make app-test` | 23 s on a Mac (copy, build, tests); 1m07s for the CI job on GitHub's Linux runner | Script timer, Actions | Phase 6.1 |
+| Local parity, read golden files | 22 of 22 equivalent; the 15 write files wait for orders-write (Phase 8); `suppliers-no-api-key` is a documented difference | `GoldenParityTests`: each recorded request sent to its function in memory against `make dev-db`, compared under ADR-0009's rules | Phase 6.2 |
+| Parity catching a change | `nulls last` on `RequiredBy` ascending fails `search-requiredby-asc-nulls-first`; money rounded to 2 places fails 4 search files | Deliberate breakage, then restored | Phase 6.2 |
+
+The deployed comparison, legacy and new side by side through the front door, is Phase 6.4 (`make parity`).
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
 |---|---|---|---|
 | Phase 1.6 | Order line Sku longer than 40 characters | 500 "An error has occurred." (SQL Server 2629 on CU32; deadlock 1205 on RTM) | 400 (planned) |
 | Phase 4.3 | `Location` header of a create, through the front door | `http://ip-10-60-0-38.ec2.internal/api/purchase-orders/2001`: the server's private name, because CloudFront does not forward `Host` (ADR-0004) | A usable URL (planned); parity compares the path only |
+| Phase 6.1 | Search text containing `[...]` (`q=[a-c]`) | A `LIKE` character class: matches `a`, `b` or `c` | Plain text, as PostgreSQL's `ILIKE` has no character classes; `%` and `_` still match as before (behaviour map, row 3) |
+| Phase 6.2 | A request with no `X-Api-Key` (`suppliers-no-api-key`) | 401 `{"Message":"A valid X-Api-Key header is required."}` from the application | Rejected by API Gateway with Cognito before any function runs (Phase 6.3); the functions never see it |
 
 ## List prices checked (not measurements)
 
