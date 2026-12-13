@@ -17,7 +17,7 @@ account="$(aws sts get-caller-identity --query Account --output text 2>/dev/null
   || fail "No AWS credentials. Run: aws sso login --profile <profile>, with AWS_PROFILE set."
 [[ -f "$ROOT/infra/bootstrap/backend.hcl" ]] \
   || fail "infra/bootstrap/backend.hcl is missing (see infra/bootstrap/README.md)."
-for parameter in "$API_KEY_PARAMETER" "$DMS_PASSWORD_PARAMETER" "$DMS_AURORA_PASSWORD_PARAMETER"; do
+for parameter in "$API_KEY_PARAMETER" "$DMS_PASSWORD_PARAMETER" "$DMS_AURORA_PASSWORD_PARAMETER" "$OVERRIDE_PARAMETER"; do
   [[ "$(aws ssm describe-parameters --region "$REGION" --parameter-filters "Key=Name,Option=Equals,Values=$parameter" \
     --query 'length(Parameters)' --output text)" == "1" ]] \
     || fail "The parameter $parameter does not exist. Run: make secrets"
@@ -58,6 +58,19 @@ fi
 
 url="$(tf_output front_door_url)"
 [[ -n "$url" ]] || fail "No front door URL in the Terraform outputs (is legacy_enabled false?)."
+
+# The override token (make parity) goes into the KeyValueStore here, never through Terraform, which would keep it in
+# state. Each session's store is new, so this runs every time; rerunning writes the same value again.
+step "Front door: the override token, from Parameter Store into the KeyValueStore"
+kvs="$(tf_output front_door_key_value_store_arn)"
+token_file="$(mktemp)"
+trap 'rm -f "$token_file"' EXIT
+secret_to_file "$OVERRIDE_PARAMETER" "$token_file"
+etag="$(aws cloudfront-keyvaluestore describe-key-value-store --kvs-arn "$kvs" --query ETag --output text)"
+aws cloudfront-keyvaluestore put-key --kvs-arn "$kvs" --key override-token --value "file://$token_file" \
+  --if-match "$etag" >/dev/null
+rm -f "$token_file"
+note "override-token set (the router forces a side only with it; make parity uses it)"
 
 step "Through the front door: $url"
 # 200 with the key and X-Served-By: legacy, from the internet, over HTTPS.
@@ -106,6 +119,7 @@ Shell on the server:    aws ssm start-session --target $instance
 Database:               Aurora $(tf_output database_name) at $(tf_output database_endpoint) (inside the VPC; make db-migrate)
 Replication:            DMS task $(tf_output dms_task_arn | sed 's/.*://') (make status shows its tables and lag)
 Boot script output:     see infra/platform/README.md
+Parity, both sides:     make parity
 What is running:        make status
 Tear it all down:       make down
 ==============================================================

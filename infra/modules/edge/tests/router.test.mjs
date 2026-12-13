@@ -148,6 +148,16 @@ test('the override forces a side only with the right token, and is off without o
   assert.equal((await noToken.call('GET', '/api/suppliers', { 'X-Force-Origin': 'new', 'X-Override-Token': '' })).selected, 'legacy');
 });
 
+test('the override headers never reach an origin, whether the token is right or not', async () => {
+  const { call } = load({ store: { 'override-token': 's3cret', 'weight:GET:/api/suppliers': '0' }, newOriginEnabled: true });
+  for (const token of ['s3cret', 'wrong']) {
+    const r = await call('GET', '/api/suppliers', { 'X-Force-Origin': 'new', 'X-Override-Token': token, 'X-Api-Key': 'k' });
+    assert.equal(r.result.headers['x-override-token'], undefined);
+    assert.equal(r.result.headers['x-force-origin'], undefined);
+    assert.equal(r.result.headers['x-api-key'].value, 'k', 'other headers pass through');
+  }
+});
+
 test('the override cannot reach the new origin before it exists', async () => {
   const { call } = load({ store: { 'override-token': 's3cret' }, newOriginEnabled: false });
   assert.equal((await call('GET', '/api/suppliers', { 'X-Force-Origin': 'new', 'X-Override-Token': 's3cret' })).selected, 'legacy');

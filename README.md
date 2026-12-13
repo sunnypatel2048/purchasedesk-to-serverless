@@ -53,6 +53,7 @@ AWS account: the bootstrap layer ([`infra/bootstrap`](infra/bootstrap)), `make i
 
 ```bash
 make up        # about 13 minutes; ends with the legacy app answering over HTTPS through CloudFront
+make parity    # every read golden request through the front door to legacy and to new, compared
 make status    # what is running and roughly what it costs (about $0.13 an hour, plus Aurora while awake)
 make down      # about 23 minutes; ends with a leftovers report that must be empty
 ```

@@ -68,7 +68,9 @@ if [[ -n "$url" ]]; then
   kvs="$(tf_output front_door_key_value_store_arn)"
   if [[ -n "$kvs" ]]; then
     printf '  KeyValueStore (weight 0 = all legacy, 100 = all new):\n'
+    # The override token's value is a secret: only whether it is set is shown.
     aws cloudfront-keyvaluestore list-keys --kvs-arn "$kvs" --query 'Items[].[Key,Value]' --output text 2>/dev/null \
+      | awk -F'\t' '$1 == "override-token" { $2 = "(set)" } 1' OFS='\t' \
       | sort | awk -F'\t' '{ printf "    %-45s %s\n", $1, $2 }'
   fi
 else

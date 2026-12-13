@@ -119,8 +119,13 @@ instead. Each later phase adds to this file.
 - CloudFront is the only way in: viewers must use HTTPS; the legacy server has no public address and admits only
   CloudFront's origin-facing prefix list, through a VPC origin. Caching is off; AWS's managed security headers
   (HSTS, `X-Content-Type-Options`, `X-Frame-Options`, referrer policy) are added to every response.
-- The router's override header works only with a token from the KeyValueStore. The token is an application secret,
-  never in Terraform; until a script sets it, the override is off.
+- The router's override header works only with the token in the KeyValueStore's `override-token` key. The token is an
+  application secret (`make secrets`, Parameter Store), never in Terraform; `make up` copies it into the store through
+  a private file. The router removes both override headers before forwarding, so the token never reaches either
+  origin or its logs, and `make status` shows only that it is set. The override chooses a side and nothing more:
+  each side still needs its own credentials.
+- Accepted: CI's read-only plan role can read the store's keys (Terraform reads the route weights), so it could read
+  the override token. Production would keep the override out of the store, or rotate it per test run.
 - Accepted: the default `cloudfront.net` certificate (no TLS 1.2 minimum without a custom domain), no access logs,
   no WAF (about $5 a month), HTTP between CloudFront and IIS inside the VPC. Production would use a custom domain
   with `TLSv1.2_2021`, logging, WAF and a certificate on IIS.

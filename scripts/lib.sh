@@ -10,6 +10,7 @@ API_KEY_PARAMETER="/purchasedesk/secrets/legacy-api-key"
 DMS_PASSWORD_PARAMETER="/purchasedesk/secrets/dms-sqlserver-password"
 # shellcheck disable=SC2034 # used by the scripts that source this file
 DMS_AURORA_PASSWORD_PARAMETER="/purchasedesk/secrets/dms-aurora-password"
+OVERRIDE_PARAMETER="/purchasedesk/secrets/override-token"
 # shellcheck disable=SC2034 # used by the scripts that source this file
 USER_POOL_PARAMETER="/purchasedesk/config/user-pool-id"
 # shellcheck disable=SC2034 # used by the scripts that source this file
@@ -146,5 +147,30 @@ with_token() {
   TOKEN_HEADER="$dir/header" "$@"
   status=$?
   rm -rf "$dir"
+  return "$status"
+}
+
+# secret_to_file <parameter> <file>: a SecureString's value, with no trailing newline, into a private file.
+secret_to_file() {
+  : > "$2"
+  chmod 600 "$2"
+  aws ssm get-parameter --region "$REGION" --name "$1" --with-decryption --query Parameter.Value --output text \
+    | tr -d '\n' > "$2"
+}
+
+# with_override <command...>: runs the command with $OVERRIDE_HEADER naming a private file that holds
+# "X-Override-Token: <token>", for curl -H @file: with "X-Force-Origin: legacy|new" it forces the front door's choice.
+with_override() {
+  local file status
+  file="$(mktemp)"
+  chmod 600 "$file"
+  {
+    printf 'X-Override-Token: '
+    aws ssm get-parameter --region "$REGION" --name "$OVERRIDE_PARAMETER" --with-decryption \
+      --query Parameter.Value --output text
+  } > "$file" || { rm -f "$file"; return 1; }
+  OVERRIDE_HEADER="$file" "$@"
+  status=$?
+  rm -f "$file"
   return "$status"
 }

@@ -9,6 +9,7 @@
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <Using Include="Xunit" />
     <ProjectReference Include="../PurchaseDesk.Parity/PurchaseDesk.Parity.csproj" />
+    <ProjectReference Include="../PurchaseDesk.ParityCheck/PurchaseDesk.ParityCheck.csproj" />
     <ProjectReference Include="../PurchaseDesk.SuppliersRead/PurchaseDesk.SuppliersRead.csproj" />
     <ProjectReference Include="../PurchaseDesk.OrdersRead/PurchaseDesk.OrdersRead.csproj" />
   </ItemGroup>
