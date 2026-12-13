@@ -12,6 +12,8 @@
 #                                                 set on the login at boot (Phase 5.2)
 #   /purchasedesk/secrets/dms-aurora-password     the password of the dms PostgreSQL role AWS DMS writes Aurora with;
 #                                                 set on the role by scripts/dms.sh (Phase 5.3)
+#   /purchasedesk/secrets/override-token          the front door's override token (x-override-token), which lets
+#                                                 make parity force a side; put in the KeyValueStore by make up
 #
 # Values are 32 random bytes in URL-safe base64: no quotes, and none of the characters AWS DMS refuses in endpoint
 # passwords (; . : + { } * & , % \).
@@ -49,6 +51,7 @@ create() { # create <name> <description>: a random value, created only if the pa
 create /purchasedesk/secrets/legacy-api-key "Legacy API shared key (X-Api-Key), written into Web.config at boot"
 create /purchasedesk/secrets/dms-sqlserver-password "Password of the dms SQL login (AWS DMS source), set on the login at boot"
 create /purchasedesk/secrets/dms-aurora-password "Password of the dms PostgreSQL role (AWS DMS target), set by scripts/dms.sh"
+create /purchasedesk/secrets/override-token "Front door override token (x-override-token) for make parity; put in the KeyValueStore by make up"
 
 # ---------------------------------------------------------------- the new API's client (Cognito client credentials)
 client_parameter=/purchasedesk/config/api-client-id

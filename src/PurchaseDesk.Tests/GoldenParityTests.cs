@@ -11,11 +11,8 @@ public static class GoldenCatalog
     public static readonly string Directory = GoldenFile.FindApiDirectory();
     public static readonly IReadOnlyList<GoldenFile> All = GoldenFile.LoadAll(Directory);
 
-    /// <summary>Legacy behaviour the new system deliberately does not reproduce, and why (docs/measurements.md).</summary>
-    public static readonly IReadOnlyDictionary<string, string> Differences = new Dictionary<string, string>
-    {
-        ["suppliers-no-api-key"] = "the API key check moves to API Gateway with Cognito (Phase 6.3), so the functions never see an unauthenticated request",
-    };
+    /// <summary>Legacy behaviour the new system deliberately does not reproduce, and why.</summary>
+    public static readonly IReadOnlyDictionary<string, string> Differences = KnownDifferences.All;
 
     public static IEnumerable<GoldenFile> Reads =>
         All.Where(g => g.Method == "GET" && !Differences.ContainsKey(g.Name));

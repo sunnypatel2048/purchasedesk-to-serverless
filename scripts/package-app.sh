@@ -34,7 +34,12 @@ echo '[]' > "$staging/findings.json"
 for entry in "${functions[@]}"; do
   project="src/${entry#*:}/${entry#*:}.csproj"
   dotnet restore "$ROOT/$project" --verbosity quiet
-  dotnet list "$ROOT/$project" package --vulnerable --include-transitive --format json > "$staging/scan.json"
+  # A scan that cannot run stops the release (no release ships unscanned), and says why: its error goes to stdout.
+  if ! dotnet list "$ROOT/$project" package --vulnerable --include-transitive --format json > "$staging/scan.json"; then
+    echo "The vulnerability scan of $project could not run; no release without it. NuGet said:" >&2
+    cat "$staging/scan.json" >&2
+    exit 1
+  fi
   # A project with no findings has no "frameworks" or "vulnerabilities", so every level is optional.
   jq --arg project "$project" --slurpfile scan "$staging/scan.json" '. + [
       $scan[0].projects[]? | .frameworks[]? | (.topLevelPackages[]?, .transitivePackages[]?) as $pkg

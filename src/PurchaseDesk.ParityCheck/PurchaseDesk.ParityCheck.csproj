@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- make parity (Phase 6.4): every read golden request through the deployed front door, forced to each side with
+       the override header, and the answers compared under ADR-0009's rules. Not deployed anywhere. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PurchaseDesk.Parity/PurchaseDesk.Parity.csproj" />
+  </ItemGroup>
+</Project>

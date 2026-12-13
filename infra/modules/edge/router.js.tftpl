@@ -93,11 +93,15 @@ async function handler(event) {
     }
   }
 
-  // 2. Override for the parity tests, only with the secret token (absent token: override off).
+  // 2. Override for the parity tests, only with the secret token (absent token: override off). Both headers are
+  //    removed here, so the token never reaches either origin or its logs.
   var force = header(headers, 'x-force-origin');
+  var offered = header(headers, 'x-override-token');
+  delete headers['x-force-origin'];
+  delete headers['x-override-token'];
   if (force === 'legacy' || force === 'new') {
     var token = await getOr('override-token', '');
-    if (token !== '' && header(headers, 'x-override-token') === token) {
+    if (token !== '' && offered === token) {
       choose(force);
       return request;
     }
