@@ -3,6 +3,11 @@
 
 data "aws_caller_identity" "current" {}
 
+# The bootstrap layer's alerts topic (an email subscription survives make down there).
+data "aws_sns_topic" "alerts" {
+  name = "${var.project}-alerts"
+}
+
 locals {
   # Named by the bootstrap layer; built here so the account ID never appears in the repo.
   artifact_bucket = "${var.project}-artifacts-${data.aws_caller_identity.current.account_id}-${var.region}"
@@ -112,4 +117,5 @@ module "dms" {
   source_server_name   = module.legacy[0].private_dns
   target_server_name   = module.database.endpoint
   target_database_name = module.database.database_name
+  alerts_topic_arn     = data.aws_sns_topic.alerts.arn
 }

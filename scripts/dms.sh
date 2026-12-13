@@ -144,8 +144,14 @@ stop() {
 
 status() {
   [[ -n "$TASK_ARN" ]] || { printf '  none\n'; return; }
+  local alarm
   printf '  task: %s, full load %s%%\n' "$(task_field Status)" "$(task_field ReplicationTaskStats.FullLoadProgressPercent)"
   table_stats
+  alarm="$(tf_output dms_lag_alarm_name)"
+  [[ -z "$alarm" ]] || alarm="$(aws cloudwatch describe-alarms --region "$REGION" --alarm-names "$alarm" \
+    --query 'MetricAlarms[0].StateValue' --output text)"
+  printf '  lag (DMS, latest in 15 minutes, seconds): %s; lag alarm: %s; make lag measures it\n' \
+    "$(dms_latency "$TASK_ARN")" "${alarm:-none}"
 }
 
 case "${1:-}" in

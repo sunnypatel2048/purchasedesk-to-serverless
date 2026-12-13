@@ -5,7 +5,8 @@
 #
 # terraform apply already waits for the legacy server's boot script (ADR-0012) and for CloudFront to deploy; this
 # script adds the pre-flight checks, Aurora's schema migrations (ADR-0013), starting DMS replication (ADR-0014),
-# checking that both databases hold the same rows, and a test from the outside. Safe to rerun: apply converges, and a running DMS task is left alone.
+# checking that both databases hold the same rows, measuring the replication lag, and a test from the outside.
+# Safe to rerun: apply converges, and a running DMS task is left alone.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 log_to up
@@ -42,6 +43,9 @@ if [[ -n "$(tf_output dms_task_arn)" ]]; then
 
   step "Verification: SQL Server against Aurora, row counts and checksums per table (make verify)"
   "$ROOT/scripts/verify.sh" | sed 's/^/    /'
+
+  step "Replication lag: heartbeats from SQL Server to Aurora (make lag)"
+  "$ROOT/scripts/lag.sh"
 fi
 
 url="$(tf_output front_door_url)"
@@ -70,7 +74,7 @@ Legacy release:         $(tf_output legacy_release_commit)
 Legacy server:          $instance
 Shell on the server:    aws ssm start-session --target $instance
 Database:               Aurora $(tf_output database_name) at $(tf_output database_endpoint) (inside the VPC; make db-migrate)
-Replication:            DMS task $(tf_output dms_task_arn | sed 's/.*://') (make status shows its tables; make verify compares)
+Replication:            DMS task $(tf_output dms_task_arn | sed 's/.*://') (make status shows its tables and lag)
 Boot script output:     see infra/platform/README.md
 What is running:        make status
 Tear it all down:       make down

@@ -91,12 +91,17 @@ instead. Each later phase adds to this file.
 - No database password is in code, configuration or Terraform state. DMS will not create an endpoint without a
   password, so Terraform gives each a fixed placeholder that matches no login and then ignores it; `scripts/dms.sh`
   sets the real ones, and the Aurora `dms` role's, from Parameter Store through private temporary files.
-- On Aurora, the `dms` role can read and change rows in the four application tables and create DMS's control tables
+- On Aurora, the `dms` role can read and change rows in the four application tables and the lag probe's
+  `replication_heartbeat`, and create DMS's control tables
   in `awsdms_control`; it has no superuser, ownership or DDL rights and cannot read `migrations.applied`
   (`make db-test` checks each). Foreign keys stay on during the load: tables load parents first, so DMS needs no
   `session_replication_role` and no `rds_superuser` ([ADR-0014](adr/0014-dms-replication-from-sql-server.md)).
 - `make verify` only reads: on SQL Server through a Systems Manager command run as SYSTEM (as the boot script is),
   on Aurora through the Data API with the cluster's managed secret. Only row counts and hashes come back.
+- `make lag` writes only heartbeat rows (a number and a time) to `dbo.ReplicationHeartbeat`, a table the boot script
+  adds outside the application, and reads them back from Aurora the same two ways.
+- The alerts topic's policy lets only CloudWatch alarms and EventBridge rules named `purchasedesk-*` in this account
+  publish to it (`aws:SourceArn`).
 - DMS's account roles (`dms-vpc-role`, `dms-cloudwatch-logs-role`) are AWS managed policies, trusted by DMS for this
   account only (`aws:SourceAccount`).
 - Accepted: the AWS managed keys for the instance's storage, the endpoints and the task log group (kept one day).

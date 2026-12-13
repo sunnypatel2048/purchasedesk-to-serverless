@@ -11,7 +11,7 @@
 # CloudFront functions and KeyValueStores cannot carry tags, so they (and VPC origins) are also found by name, and so
 # are IAM roles and instance profiles: IAM is global and the tagging API does not list it. Aurora clusters and
 # instances are listed by name too, and so is the master user secret RDS manages for the cluster, and so is
-# everything of DMS's, including the task log group DMS may create on its own.
+# everything of DMS's, including the task log group DMS may create on its own, and its alarms.
 #
 # Prints one line per check and a RESULT line; exits non-zero if anything is left or a check itself failed.
 set -euo pipefail
@@ -184,6 +184,16 @@ dms_log_groups() {
     --query 'logGroups[].logGroupName' --output text
 }
 
+# The DMS module's alarms by name: CloudWatch alarms and EventBridge rules named <project>-*.
+cloudwatch_alarms() {
+  aws cloudwatch describe-alarms --region "$REGION" --alarm-name-prefix "$PROJECT-" \
+    --query '[MetricAlarms[].AlarmName, CompositeAlarms[].AlarmName][]' --output text
+}
+
+eventbridge_rules() {
+  aws events list-rules --region "$REGION" --name-prefix "$PROJECT-" --query 'Rules[].Name' --output text
+}
+
 # IAM is global: roles and instance profiles named <project>-*, except the bootstrap layer's CI roles.
 iam_roles() {
   aws iam list-roles \
@@ -211,6 +221,8 @@ check "DMS endpoints (by name)" dms_endpoints
 check "DMS tasks (by name)" dms_tasks
 check "DMS subnet groups (by name)" dms_subnet_groups
 check "DMS task log groups (by name)" dms_log_groups
+check "CloudWatch alarms (by name)" cloudwatch_alarms
+check "EventBridge rules (by name)" eventbridge_rules
 check "IAM roles (by name)" iam_roles
 check "IAM instance profiles (by name)" iam_instance_profiles
 
