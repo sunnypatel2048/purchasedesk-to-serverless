@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- What every function shares: JSON in the legacy shape, the error contract, the database, Lambda hosting. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Amazon.Lambda.AspNetCoreServer.Hosting" />
+    <ProjectReference Include="../PurchaseDesk.Domain/PurchaseDesk.Domain.csproj" />
+  </ItemGroup>
+</Project>

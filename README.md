@@ -8,9 +8,10 @@ Server, with its business rules in SQL Server stored procedures. This repository
 migrates it to AWS Lambda, Amazon API Gateway and Amazon Aurora PostgreSQL while
 traffic keeps flowing.
 
-> **Status:** Phase 4 complete. The legacy application runs on AWS for each session behind a CloudFront front
-> door (`make up`, about 13 minutes; `make down`, 14 to 18, ending with an empty leftovers report), and its latency
-> baseline is recorded. Next: replicating its data to Aurora PostgreSQL (Phase 5).
+> **Status:** Phase 5 complete. Each session runs the legacy application on AWS behind a CloudFront front door,
+> with its data replicated to Aurora PostgreSQL by AWS DMS, verified by checksums, and its lag measured (`make up`,
+> about 17 minutes; `make down`, about 15, ending with an empty leftovers report). Now: the new read path (Phase 6),
+> whose two read functions run locally against PostgreSQL holding the legacy data.
 
 ## The migration, in order
 
@@ -26,6 +27,7 @@ traffic keeps flowing.
 | Folder | Contents |
 |---|---|
 | [`legacy/`](legacy) | The "before" system, frozen: the ASP.NET Web API 2 app, the nightly CSV export, the SQL Server schema, deterministic seed data and seven stored procedures, and their tests |
+| [`src/`](src) | The "after" system: .NET 10 Lambda functions (ASP.NET Core minimal APIs, Npgsql and Dapper) and the `PurchaseDesk.Domain` library that holds what the stored procedures did. So far the two read functions, `suppliers-read` and `orders-read` |
 | [`golden/`](golden) | What the legacy system actually returns, recorded on Windows: 38 API responses and 2 export files. The definition of "equivalent" for the new system ([ADR-0009](docs/adr/0009-golden-files-define-equivalent.md)) |
 | [`docs/assessment.md`](docs/assessment.md) | The migration assessment: current state, risks, strategy per component, target architecture, sequence and rollback |
 | [`docs/sqlserver-to-postgresql.md`](docs/sqlserver-to-postgresql.md) | Column-by-column type map and the behaviour differences between the two engines |
@@ -34,6 +36,11 @@ traffic keeps flowing.
 
 The legacy app targets .NET Framework 4.8 and compiles on a Mac with `dotnet build`; it runs and is tested on
 GitHub's Windows runners against SQL Server 2019 ([`legacy.yml`](.github/workflows/legacy.yml)).
+
+The new functions run on a Mac with no AWS. `make dev-db` starts PostgreSQL 17 in Docker holding exactly the legacy
+seed: SQL Server 2019 loads the legacy scripts, the rows are copied across, and `verify.sh`'s checksums prove the copy.
+`make run-suppliers` and `make run-orders` serve the read routes on ports 5101 and 5102, and `make app-test` runs the
+unit and integration tests ([`app.yml`](.github/workflows/app.yml) runs it on every pull request).
 
 ## Running a session
 

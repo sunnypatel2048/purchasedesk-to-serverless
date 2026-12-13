@@ -1,7 +1,7 @@
 # Weekly pull requests that keep pinned dependencies current. Each runs CI like any other change.
 #
-# Deliberately no NuGet entry: legacy/ is frozen at legacy-v1, and its packages must not change
-# (the legacy-frozen check would rightly fail such a pull request).
+# NuGet only for src/: legacy/ is frozen at legacy-v1, and its packages must not change (the legacy-frozen check
+# would rightly fail such a pull request).
 version: 2
 updates:
   # The workflows' SHA-pinned actions, all in one pull request.
@@ -22,4 +22,13 @@ updates:
       interval: weekly
     groups:
       terraform:
+        patterns: ["*"]
+
+  # The new system's packages (src/Directory.Packages.props), in one pull request.
+  - package-ecosystem: nuget
+    directory: /src
+    schedule:
+      interval: weekly
+    groups:
+      nuget:
         patterns: ["*"]
