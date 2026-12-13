@@ -143,6 +143,9 @@ instead. Each later phase adds to this file.
   password.
 - **The API** throttles at 200 requests a second (burst 100), a cost cap above any planned load test. Access logs
   (route, status, latency, client ID, never the token) and function logs are kept 7 days.
+- **SnapStart** (off unless `app_snapstart` is set): a snapshot holds the function's memory after start-up, so
+  nothing secret may be in it. The requests sent before the snapshot never reach the database, so it holds no
+  connection and no IAM token (a test checks this), and the function's credentials come from Lambda after the restore.
 - Accepted: the API's own `execute-api` URL is reachable directly as well as through CloudFront (a token is needed
   either way); no X-Ray yet (Phase 9.2); the AWS managed keys for logs and the functions' environment. Production
   would accept only CloudFront (a private integration or a WAF rule) and use customer managed keys.

@@ -5,6 +5,12 @@ namespace PurchaseDesk.OrdersRead;
 /// <summary>The orders-read function: GET /api/purchase-orders (search) and GET /api/purchase-orders/{id}.</summary>
 public static class OrdersEndpoints
 {
+    /// <summary>
+    /// Sent before a SnapStart snapshot: a page size the search refuses, so the endpoint, the rules and the JSON error
+    /// body run, and the 400 comes before any query.
+    /// </summary>
+    public static readonly string[] WarmUpPaths = ["/api/purchase-orders?pageSize=101"];
+
     public static IEndpointRouteBuilder MapOrders(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/purchase-orders", async (HttpRequest request, PurchaseOrderQueries orders,

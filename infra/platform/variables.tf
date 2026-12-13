@@ -81,6 +81,12 @@ variable "app_enabled" {
   default     = true
 }
 
+variable "app_snapstart" {
+  description = "SnapStart for the new read functions (TF_VAR_app_snapstart=true make up); make coldstart measures both."
+  type        = bool
+  default     = false
+}
+
 variable "app_release_commit" {
   description = "Pin an app release by commit; empty means the newest (releases/app-latest.json)."
   type        = string
