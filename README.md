@@ -10,7 +10,7 @@ traffic keeps flowing.
 
 > **Status:** Phase 5 complete. Each session runs the legacy application on AWS behind a CloudFront front door,
 > with its data replicated to Aurora PostgreSQL by AWS DMS, verified by checksums, and its lag measured (`make up`,
-> about 17 minutes; `make down`, about 15, ending with an empty leftovers report). Now: the new read path (Phase 6),
+> about 17 minutes; `make down`, about 23, ending with an empty leftovers report). Now: the new read path (Phase 6),
 > whose two read functions run locally against PostgreSQL holding the legacy data and, in a session, on Lambda
 > behind API Gateway and Cognito, with no traffic routed to them yet.
 
@@ -54,7 +54,7 @@ AWS account: the bootstrap layer ([`infra/bootstrap`](infra/bootstrap)), `make i
 ```bash
 make up        # about 13 minutes; ends with the legacy app answering over HTTPS through CloudFront
 make status    # what is running and roughly what it costs (about $0.13 an hour, plus Aurora while awake)
-make down      # about 17 minutes; ends with a leftovers report that must be empty
+make down      # about 23 minutes; ends with a leftovers report that must be empty
 ```
 
 `make up` also deploys the newest app release as two Lambda functions behind an API Gateway HTTP API, which accepts

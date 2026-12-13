@@ -165,10 +165,19 @@ heartbeats stayed `Validated` and `make verify` passed before and after `make la
 | `make app-test` | 23 s on a Mac (copy, build, tests); 1m07s for the CI job on GitHub's Linux runner | Script timer, Actions | Phase 6.1 |
 | Local parity, read golden files | 22 of 22 equivalent; the 15 write files wait for orders-write (Phase 8); `suppliers-no-api-key` is a documented difference | `GoldenParityTests`: each recorded request sent to its function in memory against `make dev-db`, compared under ADR-0009's rules | Phase 6.2 |
 | Parity catching a change | `nulls last` on `RequiredBy` ascending fails `search-requiredby-asc-nulls-first`; money rounded to 2 places fails 4 search files | Deliberate breakage, then restored | Phase 6.2 |
-
 | Lambda packages | `suppliers-read.zip` 2.04 MB, `orders-read.zip` 2.05 MB (framework-dependent, linux-arm64); `make package-app` 9 s; no vulnerable packages | `scripts/package-app.sh` | Phase 6.3 |
 | Package runs on Lambda's runtime | `suppliers-read` in the `public.ecr.aws/lambda/dotnet:10` image (arm64, its runtime emulator), given an HTTP API event: `/api/suppliers/47` equals the golden file, `/999` is 404 | Local emulator against `make dev-db`; not a cold-start figure (6.6 measures those on AWS) | Phase 6.3 |
 | Per-function grants catching a query | Revoking `orders_read`'s `SELECT` on `suppliers` fails 24 tests | Deliberate breakage, then restored | Phase 6.3 |
+| `make up` with the functions | Terraform 12m46s for 86 resources; the whole run about 15 minutes. The first run stopped at DMS on a momentary `stopped` status (now retried); the rerun found no changes and passed verify, lag (median 0.428 s) and both smoke checks in 1m31s | Script timer | Phase 6.3 session |
+| New API, first request per function | `suppliers-read` 13.4 s, `orders-read` 2.2 s (cold start, IAM token, first connection; Aurora awake, DMS running) | API Gateway access log, `integrationLatency` | Phase 6.3 session |
+| New API, warm | 0.15 to 0.26 s per request from a Mac, 15 requests over 5 routes, including 404s | `curl` with a token, direct to `execute-api` | Phase 6.3 session |
+| New API without a token | 401 in 0 ms, the function never called | Access log: `missing: token not provided` | Phase 6.3 session |
+| 404 through API Gateway | No `Content-Type`, empty body: the same as the golden file | `curl -D -` | Phase 6.3 session |
+| `make down` with the functions | 22m54s (was 15 to 16 min): the functions' security group waited 21m06s for Lambda to release its network interfaces; leftovers clean | Script timer, Terraform log | Phase 6.3 session |
+
+The 13.4 s first request is below API Gateway's 30-second limit but would not survive an Aurora resume (about 15 s)
+on top; Phase 6.6 measures cold starts properly. The functions log at system level `WARN`, which hides Lambda's
+`platform.report` (init duration, memory), so 6.6 lowers it to `INFO`.
 
 The deployed comparison, legacy and new side by side through the front door, is Phase 6.4 (`make parity`).
 
