@@ -30,10 +30,18 @@ public static class ReadApi
     /// <summary>The legacy API's answer to anything unexpected, as ASP.NET Web API writes it.</summary>
     public const string ErrorMessage = "An error has occurred.";
 
-    public static WebApplicationBuilder CreateBuilder(string[] args)
+    /// <summary>
+    /// The builder every function starts from. <paramref name="warmUpPaths"/> are sent through the app before a
+    /// SnapStart snapshot is taken (Phase 6.6), so a restored function has its pipeline already run once. They must
+    /// never reach the database: a connection or an IAM token in the snapshot would be stale after a restore, and when
+    /// Terraform publishes a version the schema may not exist yet. WarmUpTests checks this.
+    /// </summary>
+    public static WebApplicationBuilder CreateBuilder(string[] args, params string[] warmUpPaths)
     {
         var builder = WebApplication.CreateBuilder(args);
         builder.Services.AddAWSLambdaHosting(LambdaEventSource.HttpApi);
+        foreach (var path in warmUpPaths)
+            builder.Services.AddAWSLambdaBeforeSnapshotRequest(new HttpRequestMessage(HttpMethod.Get, path));
 
         // JSON as the legacy API writes it (behaviour 8): PascalCase names, nulls included, and text such as
         // 'Müller' as it is rather than escaped to ü.

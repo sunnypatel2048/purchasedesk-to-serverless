@@ -3,6 +3,9 @@
 #   caller --JWT--> API Gateway (Cognito authorizer, scope purchasedesk/read) --> Lambda in the private subnets
 #          --IAM token over TLS--> Aurora, as the function's own read-only database user
 #
+# API Gateway calls each function's "live" alias, which points at its newest published version. SnapStart (ADR-0006,
+# Phase 6.6) works only on published versions, so the switch below changes nothing else.
+#
 # The functions need nothing outside the VPC: the database token is signed locally with the role's credentials, and
 # their logs go out through Lambda itself. The code comes from releases/app/<commit>/ (app-release.yml).
 
@@ -134,6 +137,16 @@ resource "aws_lambda_function" "this" {
   handler       = var.release_handlers["${each.key}.zip"]
   memory_size   = 1024 # CPU scales with memory; cold starts are measured in Phase 6.6
   timeout       = 30   # API Gateway's limit; an Aurora resume takes about 15 s
+  publish       = true # every change is a new version, which the live alias follows
+
+  # Lambda initialises the version once, runs the warm-up requests (ReadApi.CreateBuilder) and snapshots it; a cold
+  # start restores the snapshot instead of starting .NET. Off by default until make coldstart has measured both.
+  dynamic "snap_start" {
+    for_each = var.snapstart ? [1] : []
+    content {
+      apply_on = "PublishedVersions"
+    }
+  }
 
   s3_bucket = var.artifact_bucket
   s3_key    = "releases/app/${var.release_commit}/${each.key}.zip"
@@ -155,13 +168,22 @@ resource "aws_lambda_function" "this" {
     log_format            = "JSON"
     log_group             = aws_cloudwatch_log_group.function[each.key].name
     application_log_level = "INFO"
-    system_log_level      = "WARN"
+    system_log_level      = "INFO" # platform.report: init or restore duration, for make coldstart
   }
 
   depends_on = [
     aws_iam_role_policy_attachment.vpc_access,
     aws_iam_role_policy.database,
   ]
+}
+
+resource "aws_lambda_alias" "live" {
+  for_each = local.functions
+
+  name             = "live"
+  description      = "What API Gateway calls: the newest published version"
+  function_name    = aws_lambda_function.this[each.key].function_name
+  function_version = aws_lambda_function.this[each.key].version
 }
 
 # ---------------------------------------------------------------- API Gateway HTTP API
@@ -190,7 +212,7 @@ resource "aws_apigatewayv2_integration" "function" {
 
   api_id                 = aws_apigatewayv2_api.this.id
   integration_type       = "AWS_PROXY"
-  integration_uri        = aws_lambda_function.this[each.key].invoke_arn
+  integration_uri        = aws_lambda_alias.live[each.key].invoke_arn
   payload_format_version = "2.0"
   timeout_milliseconds   = 30000
 }
@@ -212,6 +234,7 @@ resource "aws_lambda_permission" "api" {
   statement_id  = "AllowApiGateway"
   action        = "lambda:InvokeFunction"
   function_name = aws_lambda_function.this[each.key].function_name
+  qualifier     = aws_lambda_alias.live[each.key].name
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_apigatewayv2_api.this.execution_arn}/*/*"
 }

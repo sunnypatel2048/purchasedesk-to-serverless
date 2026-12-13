@@ -54,6 +54,7 @@ AWS account: the bootstrap layer ([`infra/bootstrap`](infra/bootstrap)), `make i
 ```bash
 make up        # about 13 minutes; ends with the legacy app answering over HTTPS through CloudFront
 make parity    # every read golden request through the front door to legacy and to new, compared
+make coldstart # cold starts of the new functions, as Lambda reports them
 make status    # what is running and roughly what it costs (about $0.13 an hour, plus Aurora while awake)
 make down      # about 23 minutes; ends with a leftovers report that must be empty
 ```
@@ -61,6 +62,8 @@ make down      # about 23 minutes; ends with a leftovers report that must be emp
 `make up` also deploys the newest app release as two Lambda functions behind an API Gateway HTTP API, which accepts
 Cognito client credentials tokens ([ADR-0015](docs/adr/0015-function-identity-iam-database-and-cognito.md)), and checks
 each answers with a token and refuses without one. The front door has the API as a second origin, at 0% of traffic.
+API Gateway calls each function's `live` alias. `TF_VAR_app_snapstart=true make up` publishes the functions with
+SnapStart snapshots, so `make coldstart` can measure cold starts with and without it.
 
 `make up` also creates Aurora and applies the schema migrations in `database/migrations` through the RDS Data API
 ([ADR-0013](docs/adr/0013-schema-migrations-through-the-data-api.md)). Then AWS DMS copies the legacy data into it and keeps

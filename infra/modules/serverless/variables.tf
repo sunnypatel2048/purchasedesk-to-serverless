@@ -90,3 +90,9 @@ variable "throttle_burst_limit" {
   type        = number
   default     = 100
 }
+
+variable "snapstart" {
+  description = "Publish each version with a SnapStart snapshot, so a cold start restores it instead of starting .NET."
+  type        = bool
+  default     = false
+}
