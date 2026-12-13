@@ -33,7 +33,7 @@ function load({ store = {}, newOriginEnabled = false } = {}) {
     selectRequestOriginById: (id) => { selected = id; },
   };
   const code = render(newOriginEnabled).replace("import cf from 'cloudfront';", '');
-  const handler = new Function('cf', `${code}\nreturn handler;`)(cf);
+  const { handler, bucket } = new Function('cf', `${code}\nreturn { handler, bucket };`)(cf);
 
   async function call(method, uri, headers = {}, ip = '203.0.113.7') {
     selected = null;
@@ -49,8 +49,12 @@ function load({ store = {}, newOriginEnabled = false } = {}) {
     const result = await handler(event);
     return { result, selected, reads: [...reads], isResponse: result && result.statusCode !== undefined };
   }
-  return { call };
+  return { call, bucket };
 }
+
+// make shift and make rollback predict the router's choice with a copy of its hash in bash (scripts/lib.sh). Both are
+// pinned to the same table, BUCKET_PINS in that file, so a change to either hash fails here or there.
+const LIB = readFileSync(fileURLToPath(new URL('../../../../scripts/lib.sh', import.meta.url)), 'utf8');
 
 test('every route goes to legacy while weights are 0', async () => {
   const { call } = load({ store: { 'weight:GET:/api/suppliers': '0' } });
@@ -170,4 +174,15 @@ test('the code obeys the CloudFront runtime rules checked here', () => {
   // CloudFront Functions are limited to 10 KB of code.
   assert.ok(Buffer.byteLength(code) < 10 * 1024, `${Buffer.byteLength(code)} bytes`);
   assert.equal((code.match(/^import /gm) || []).length, 1, 'only the cloudfront module may be imported');
+});
+
+test('the hash agrees with the copy make shift uses (BUCKET_PINS in scripts/lib.sh)', () => {
+  const line = LIB.match(/^BUCKET_PINS="([^"]+)"$/m);
+  assert.ok(line, 'BUCKET_PINS not found in scripts/lib.sh');
+  const pins = line[1].split(' ').map((pin) => pin.split('='));
+  assert.ok(pins.length >= 5);
+  const { bucket } = load();
+  for (const [id, expected] of pins) {
+    assert.equal(bucket(id), Number(expected), id);
+  }
 });

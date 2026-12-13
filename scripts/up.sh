@@ -73,15 +73,17 @@ rm -f "$token_file"
 note "override-token set (the router forces a side only with it; make parity uses it)"
 
 step "Through the front door: $url"
-# 200 with the key and X-Served-By: legacy, from the internet, over HTTPS.
+# 200 with the key and X-Served-By: legacy, from the internet, over HTTPS. Forced to legacy with the override, so a
+# rerun of make up still checks legacy after make shift has moved the route.
 legacy_answers() {
   local headers
-  headers="$(curl -fsS -D - -o /dev/null --max-time 20 -H @"$API_KEY_HEADER" "$url/api/suppliers")" || return 1
+  headers="$(curl -fsS -D - -o /dev/null --max-time 20 -H @"$API_KEY_HEADER" -H @"$OVERRIDE_HEADER" \
+    -H 'X-Force-Origin: legacy' "$url/api/suppliers")" || return 1
   grep -qi '^x-served-by: legacy$' <<<"${headers//$'\r'/}"
 }
-with_api_key wait_for 300 "200 with X-Served-By: legacy from $url" legacy_answers \
+with_api_key with_override wait_for 300 "200 with X-Served-By: legacy from $url" legacy_answers \
   || fail "The front door did not answer with the legacy app within 5 minutes."
-note "GET /api/suppliers with the key: 200, X-Served-By: legacy"
+note "GET /api/suppliers with the key, forced to legacy: 200, X-Served-By: legacy"
 without_key="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$url/api/suppliers")"
 [[ "$without_key" == "401" ]] || fail "Without the key the front door answered $without_key, expected 401."
 note "without the key: 401"
