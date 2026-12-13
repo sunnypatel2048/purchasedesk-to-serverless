@@ -157,7 +157,7 @@ mismatched (`.702` against `.702000`), so `make verify` failed once `make lag` h
 the application's `datetime` type stayed `Validated`, so the heartbeat now uses `datetime`. On the rebuild, 10
 heartbeats stayed `Validated` and `make verify` passed before and after `make lag`.
 
-## Phases 6.1 and 6.2: the read functions and local parity (2026-12-13)
+## Phases 6.1 to 6.3: the read functions, local parity and packaging (2026-12-13)
 
 | What | Result | How | When |
 |---|---|---|---|
@@ -165,6 +165,10 @@ heartbeats stayed `Validated` and `make verify` passed before and after `make la
 | `make app-test` | 23 s on a Mac (copy, build, tests); 1m07s for the CI job on GitHub's Linux runner | Script timer, Actions | Phase 6.1 |
 | Local parity, read golden files | 22 of 22 equivalent; the 15 write files wait for orders-write (Phase 8); `suppliers-no-api-key` is a documented difference | `GoldenParityTests`: each recorded request sent to its function in memory against `make dev-db`, compared under ADR-0009's rules | Phase 6.2 |
 | Parity catching a change | `nulls last` on `RequiredBy` ascending fails `search-requiredby-asc-nulls-first`; money rounded to 2 places fails 4 search files | Deliberate breakage, then restored | Phase 6.2 |
+
+| Lambda packages | `suppliers-read.zip` 2.04 MB, `orders-read.zip` 2.05 MB (framework-dependent, linux-arm64); `make package-app` 9 s; no vulnerable packages | `scripts/package-app.sh` | Phase 6.3 |
+| Package runs on Lambda's runtime | `suppliers-read` in the `public.ecr.aws/lambda/dotnet:10` image (arm64, its runtime emulator), given an HTTP API event: `/api/suppliers/47` equals the golden file, `/999` is 404 | Local emulator against `make dev-db`; not a cold-start figure (6.6 measures those on AWS) | Phase 6.3 |
+| Per-function grants catching a query | Revoking `orders_read`'s `SELECT` on `suppliers` fails 24 tests | Deliberate breakage, then restored | Phase 6.3 |
 
 The deployed comparison, legacy and new side by side through the front door, is Phase 6.4 (`make parity`).
 

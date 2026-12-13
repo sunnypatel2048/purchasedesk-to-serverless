@@ -11,7 +11,8 @@ namespace PurchaseDesk.Tests;
 
 /// <summary>
 /// Both functions, in memory, against the local PostgreSQL that make dev-db loads with the legacy seed: the
-/// read-side traps of docs/sqlserver-to-postgresql.md, checked on the JSON text clients receive.
+/// read-side traps of docs/sqlserver-to-postgresql.md, checked on the JSON text clients receive. Each function
+/// signs in as its own database user (migration 0004), so a query its grants do not cover fails here first.
 /// Skipped unless PURCHASEDESK_TEST_DB holds a connection string (make app-test sets it).
 /// </summary>
 public sealed class ReadApiFixture : IAsyncLifetime
@@ -26,15 +27,17 @@ public sealed class ReadApiFixture : IAsyncLifetime
     {
         if (ConnectionString is null)
             return;
-        Suppliers = await StartAsync(app => app.MapSuppliers());
-        Orders = await StartAsync(app => app.MapOrders());
+        Suppliers = await StartAsync("suppliers_read", app => app.MapSuppliers());
+        Orders = await StartAsync("orders_read", app => app.MapOrders());
     }
 
-    private async Task<HttpClient> StartAsync(Action<WebApplication> map)
+    private async Task<HttpClient> StartAsync(string databaseUser, Action<WebApplication> map)
     {
         var builder = ReadApi.CreateBuilder([]);
         builder.WebHost.UseTestServer();
-        builder.Configuration[$"ConnectionStrings:{ReadApi.ConnectionStringName}"] = ConnectionString;
+        // make dev-db gives the functions' users its local password; on AWS they have none and use IAM tokens.
+        var connection = new Npgsql.NpgsqlConnectionStringBuilder(ConnectionString) { Username = databaseUser };
+        builder.Configuration[$"ConnectionStrings:{ReadApi.ConnectionStringName}"] = connection.ConnectionString;
         var app = ReadApi.Build(builder);
         map(app);
         await app.StartAsync();

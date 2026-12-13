@@ -105,3 +105,23 @@ public class SearchRequestTests
         Assert.Throws<OverflowException>(() => request.Offset);
     }
 }
+
+public class DataSourceTests
+{
+    [Fact]
+    public void Locally_the_password_in_the_connection_string_is_used_and_the_timeout_allows_for_an_Aurora_resume()
+    {
+        using var source = PurchaseDesk.Hosting.ReadApi.CreateDataSource("Host=h;Database=d;Username=u;Password=p");
+        var settings = new Npgsql.NpgsqlConnectionStringBuilder(source.ConnectionString);
+        Assert.Equal((30, Npgsql.SslMode.Prefer), (settings.Timeout, settings.SslMode));
+    }
+
+    [Fact]
+    public void With_IAM_authentication_TLS_is_required_and_a_password_is_refused()
+    {
+        using var source = PurchaseDesk.Hosting.ReadApi.CreateDataSource("Host=h;Database=d;Username=orders_read", iamAuthentication: true);
+        Assert.Equal(Npgsql.SslMode.Require, new Npgsql.NpgsqlConnectionStringBuilder(source.ConnectionString).SslMode);
+        Assert.Throws<InvalidOperationException>(() =>
+            PurchaseDesk.Hosting.ReadApi.CreateDataSource("Host=h;Database=d;Username=u;Password=p", iamAuthentication: true));
+    }
+}

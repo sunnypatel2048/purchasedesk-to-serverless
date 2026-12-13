@@ -1,7 +1,7 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
 # Later phases add up, down, status, migrate and the rest.
 
-.PHONY: help up down status load db-migrate db-test verify verify-test lag dev-db dev-db-down app-test run-suppliers run-orders lint-infra test-edge leftovers ruleset image secrets
+.PHONY: help up down status load db-migrate db-test verify verify-test lag dev-db dev-db-down app-test package-app run-suppliers run-orders lint-infra test-edge leftovers ruleset image secrets
 
 TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
 
@@ -48,6 +48,9 @@ dev-db-down:  ## remove the make dev-db container
 app-test:  ## build the new functions and run their unit and integration tests against make dev-db (CI runs it too)
 	DEV_DB_PORT="$(DEV_DB_PORT)" scripts/dev-db.sh
 	cd src && PURCHASEDESK_TEST_DB="$(DEV_DB)" dotnet test --solution PurchaseDesk.slnx
+
+package-app:  ## package the functions for Lambda (zips and manifest in artifacts/app-release), as CI does on merge
+	scripts/package-app.sh
 
 run-suppliers:  ## the suppliers-read function on http://127.0.0.1:5101, against make dev-db
 	cd src && ConnectionStrings__PurchaseDesk="$(DEV_DB)" dotnet run --project PurchaseDesk.SuppliersRead --urls http://127.0.0.1:5101

@@ -7,7 +7,7 @@
 # 2. The schema keeps the legacy rules that matter: case-insensitive supplier codes, the decision check, 8-byte row
 #    versions, explicit id values accepted (DMS copies them), and foreign keys enforced (DMS loads parents first,
 #    ADR-0014). The dms role can change the four tables' rows, the lag probe's heartbeat and its control schema,
-#    and nothing else; Aurora stamps each heartbeat's arrival.
+#    and nothing else; Aurora stamps each heartbeat's arrival. Each read function's user can read only its tables.
 # 3. The runner refuses an applied migration that changed, dollar quoting, and a file without a final ';', and a
 #    failing migration leaves nothing behind.
 set -euo pipefail
@@ -47,6 +47,9 @@ runner_refuses() { # runner_refuses <what> <expected message> <migrations dir>
 
 files=$(find database/migrations -name '*.sql' | wc -l | tr -d ' ')
 echo "== PostgreSQL $(q 'show server_version'), $files migration(s)"
+
+# Only RDS predefines rds_iam, the role that makes a user sign in with an IAM token (migration 0004).
+q "create role rds_iam" >/dev/null
 
 echo "== 1. Apply, then apply again"
 out="$(scripts/db-migrate.sh local)" || true
@@ -89,6 +92,25 @@ as_dms_refused "dms cannot read migrations.applied" "select * from migrations.ap
 as_dms_refused "dms cannot create tables in purchasedesk" "create table purchasedesk.t_dms (id int)"
 as_dms_refused "dms cannot change the schema" "alter table purchasedesk.suppliers add column x int"
 as_dms_refused "dms cannot set session_replication_role" "set session_replication_role = replica"
+
+echo "== 2c. The read functions' users (IAM sign-in only): read their tables, nothing more"
+as_role()         { if q "set role $2; $3" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
+as_role_refused() { if q "set role $2; $3" >/dev/null 2>&1; then bad "$1"; else ok "$1"; fi; }
+for role in suppliers_read orders_read; do
+  assert "$role signs in with IAM only: rds_iam, no password, not privileged" test "$(q "
+    select pg_has_role('$role', 'rds_iam', 'member') and rolpassword is null
+           and not (rolsuper or rolcreaterole or rolcreatedb or rolbypassrls)
+    from pg_authid where rolname = '$role'")" == t
+done
+as_role         "suppliers_read reads suppliers" suppliers_read "select count(*) from purchasedesk.suppliers"
+as_role_refused "suppliers_read cannot read orders" suppliers_read "select count(*) from purchasedesk.purchase_orders"
+as_role_refused "suppliers_read cannot change suppliers" suppliers_read "update purchasedesk.suppliers set name = name"
+as_role         "orders_read reads orders, their lines and suppliers" orders_read \
+  "select count(*) from purchasedesk.purchase_orders o join purchasedesk.purchase_order_lines l on l.purchase_order_id = o.id join purchasedesk.suppliers s on s.id = o.supplier_id"
+as_role_refused "orders_read cannot read the audit log" orders_read "select count(*) from purchasedesk.audit_log"
+as_role_refused "orders_read cannot change orders" orders_read "update purchasedesk.purchase_orders set notes = notes"
+as_role_refused "orders_read cannot insert an order line" orders_read \
+  "insert into purchasedesk.purchase_order_lines (purchase_order_id, line_number, sku, description, quantity, unit_price, line_amount) values (1, 1, 'X', 'x', 1, 1, 1)"
 
 echo "== 3. The runner's guards"
 work="$(mktemp -d)"

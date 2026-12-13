@@ -74,8 +74,11 @@ instead. Each later phase adds to this file.
 - Aurora sits in the database subnets, which have no route to the internet. Its security group admits the DMS
   replication instance only (Phase 5.3); the functions are added in Phase 6. Nothing else can connect.
 - No database password in code, configuration or Terraform state: RDS creates the master password in Secrets
-  Manager and rotates it. The functions will sign in with IAM database authentication (Phase 6). Storage is
-  encrypted with the AWS managed key.
+  Manager and rotates it. Storage is encrypted with the AWS managed key.
+- The functions sign in with IAM database authentication ([ADR-0015](adr/0015-function-identity-iam-database-and-cognito.md)):
+  each has its own database user with no password (`rds_iam`) and only `SELECT` on the tables its queries use, and
+  each function's role may request a token for its own user alone. `make db-test` checks the grants, and
+  `make app-test` runs each function as its own user.
 - Schema migrations use the RDS Data API ([ADR-0013](adr/0013-schema-migrations-through-the-data-api.md)): IAM-signed
   calls plus the master secret, so only someone who can read that secret can change the schema. CI's plan role is
   denied every Secrets Manager value.
@@ -97,7 +100,8 @@ instead. Each later phase adds to this file.
   (`make db-test` checks each). Foreign keys stay on during the load: tables load parents first, so DMS needs no
   `session_replication_role` and no `rds_superuser` ([ADR-0014](adr/0014-dms-replication-from-sql-server.md)).
 - `make dev-db` runs PostgreSQL in Docker with a fixed, non-secret local password, listening on 127.0.0.1 only; it
-  holds the synthetic seed data and nothing else. The deployed functions use IAM database authentication (Phase 6.3).
+  holds the synthetic seed data and nothing else. There the functions' users get the same local password; on AWS
+  they have none.
 - `make verify` only reads: on SQL Server through a Systems Manager command run as SYSTEM (as the boot script is),
   on Aurora through the Data API with the cluster's managed secret. Only row counts and hashes come back.
 - `make lag` writes only heartbeat rows (a number and a time) to `dbo.ReplicationHeartbeat`, a table the boot script
@@ -122,6 +126,8 @@ instead. Each later phase adds to this file.
 
 ## Known limitations
 
+- TLS between the functions and Aurora is required but the server certificate is not verified (`SSL Mode=Require`);
+  the connection never leaves the VPC. Production would ship the RDS CA bundle and use `VerifyFull` (ADR-0015).
 - The alerts SNS topic is not KMS-encrypted: CloudWatch alarms cannot publish to a topic using the AWS-managed
   `aws/sns` key. Alarm messages contain nothing sensitive.
 - The legacy app's shared API key and secrets in `Web.config` are legacy traits by design; committed values are
