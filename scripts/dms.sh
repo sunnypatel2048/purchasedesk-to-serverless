@@ -109,13 +109,20 @@ start() {
 
   # Running with the full load at 100% means every table is loaded and DMS is applying ongoing changes.
   deadline=$(( $(date +%s) + 1200 ))
+  stopped_polls=0
   while true; do
     read -r status progress loaded errored stop_reason < <(task_field \
       '[Status, ReplicationTaskStats.FullLoadProgressPercent, ReplicationTaskStats.TablesLoaded, ReplicationTaskStats.TablesErrored, StopReason]')
     case "$status" in
       running) [[ "$progress" == "100" ]] && break ;;
-      failed|stopped) table_stats || true; fail "The task is $status: $stop_reason $(task_field LastFailureMessage)" ;;
+      stopped)
+        # Just after the full load DMS can report "stopped" with "Stop Reason NORMAL" for a moment, then "running"
+        # (Phase 6.3 session). Only a stop that lasts a minute is real.
+        if [[ "$stop_reason" == *NORMAL* ]] && (( ++stopped_polls < 4 )); then sleep 15; continue; fi
+        table_stats || true; fail "The task is $status: $stop_reason $(task_field LastFailureMessage)" ;;
+      failed) table_stats || true; fail "The task is $status: $stop_reason $(task_field LastFailureMessage)" ;;
     esac
+    stopped_polls=0
     (( $(date +%s) < deadline )) || fail "The full load did not finish within 20 minutes (status $status, $progress%)."
     sleep 15
   done

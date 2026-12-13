@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tear the platform down to zero hourly cost, then prove nothing is left (scripts/leftovers.sh).
 #
-#   make down      (uses the current AWS credentials; about 17 minutes)
+#   make down      (uses the current AWS credentials; about 23 minutes)
 #
 # Everything in the platform is in Terraform, and one destroy removes it in dependency order: the distribution, then
 # the VPC origin, then the server, then the network (measured in Phase 4.3). Later phases add steps before the
@@ -22,7 +22,7 @@ if [[ -n "$(tf_output dms_task_arn)" ]]; then
   "$ROOT/scripts/dms.sh" stop
 fi
 
-step "Terraform: destroy the platform (about 17 minutes)"
+step "Terraform: destroy the platform (about 22 minutes: Lambda releases the functions' network interfaces last)"
 if [[ -z "$("${TF_PLATFORM[@]}" state list 2>/dev/null)" ]]; then
   note "the platform state is empty: nothing to destroy"
 else
