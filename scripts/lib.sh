@@ -252,25 +252,18 @@ kvs_put() {
 EDGE_CLIENTS=20
 
 # edge_mismatches <front door url> <route name> <weight> <curl args...>: sends the route's request once for each of
-# shift-check-1 to shift-check-$EDGE_CLIENTS, all at once, and prints how many did not answer 200 from the side the
-# router's hash predicts at that weight (0: the nearest edge has the weight).
+# shift-check-1 to shift-check-$EDGE_CLIENTS and prints how many did not answer 200 from the side the router's hash
+# predicts at that weight (0: the nearest edge has the weight). One at a time: sent all at once they were a burst of
+# 20 on the new side, which a small Lambda concurrency limit throttles (Phase 7 session).
 edge_mismatches() {
-  local url=$1 name=$2 weight=$3 dir i expected got bad=0 pids=""
+  local url=$1 name=$2 weight=$3 i expected got bad=0
   shift 3
-  dir="$(mktemp -d)"
-  for (( i = 1; i <= EDGE_CLIENTS; i++ )); do
-    curl -s -o /dev/null --max-time 35 -w '%{http_code} %header{x-served-by}' "$@" -H "X-Client-Id: shift-check-$i" \
-      "$url$(route_path "$name")" > "$dir/$i" 2>/dev/null &
-    pids+=" $!"
-  done
-  # Each curl by its PID: a bare wait would also wait for log_to's tee.
-  for i in $pids; do wait "$i" || true; done
   for (( i = 1; i <= EDGE_CLIENTS; i++ )); do
     if (( $(client_bucket "shift-check-$i") < weight )); then expected=new; else expected=legacy; fi
-    got="$(cat "$dir/$i")"
+    got="$(curl -s -o /dev/null --max-time 35 -w '%{http_code} %header{x-served-by}' "$@" \
+      -H "X-Client-Id: shift-check-$i" "$url$(route_path "$name")" 2>/dev/null)" || true
     [[ "$got" == "200 $expected" ]] || bad=$((bad + 1))
   done
-  rm -rf "$dir"
   echo "$bad"
 }
 

@@ -216,6 +216,39 @@ Aurora) and the request path running for the first time. The warm-up before a sn
 purpose, so SnapStart does not touch that cost. The decision is
 [ADR-0016](adr/0016-managed-runtime-without-snapstart.md).
 
+## Phases 7.1 to 7.3: shifting the reads under load, and rolling back (2026-12-13)
+
+k6 from a Mac through the front door at 10 requests a second. The mix: 85% reads and 15% writes (the writes stayed on
+legacy). Every request carried the API key and a Cognito token, from one of 100 client IDs. All four read routes moved
+together (`make shift ROUTE=reads`), one step every 4 minutes after 2 minutes of warm-up. Latency is k6's, measured
+from the Mac. App release `d1e7314`. "Edge" is the time until the nearest CloudFront edge served the new weight.
+
+| What | Requests | Failed | Edge time per step | Legacy p50 / p95 | New p50 / p95 | How |
+|---|---|---|---|---|---|---|
+| 7.1: `orders-get` to 10%, then back to 0, no load | | | 44 s, 35 s | | | `make shift`; 2 of the 20 check clients on new, as the hash predicts |
+| 7.2, first run: 10%, 50%, 100% | 10,336 | 11 (0.11%) | 65, 71, 290 s | 28 / 48 ms | 45 / 100 ms | `make shift-load` |
+| 7.2, after the fixes below: 10%, 50%, 100% | 10,325 | 0 | 79, 72, 52 s | 28 / 49 ms | 44 / 57 ms | `make shift-load` |
+| 7.3: 50%, then `make rollback`, under load | 7,604 | 0 | 52 s; rollback 63 s | 53 / 90 ms | 69 / 99 ms | `make shift-load STEPS="50 rollback"` |
+| `make rollback` from 100%, no load | | | 62 s, 66 s (target 90 s) | | | `make rollback` |
+| `make up` and `make down` | | | | | | 19m06s and 23m30s; leftovers clean |
+
+Per route on new, in the second 7.2 run, p50 was 43 to 45 ms and p95 was 56 to 58 ms. Writes stayed on legacy, at a
+p50 of 26 to 30 ms. Legacy's own server time had a p50 of 2 ms in every run. So new's extra 15 ms or so at p50 is the
+API Gateway and Lambda hop, not the database. In the 7.3 run both sides were about 25 ms slower than in the 7.2 rerun,
+while the server times stayed the same: that difference was the network from the Mac.
+
+**The first 7.2 run's 11 failures.** This account's Lambda concurrency limit is 10, shared by both functions. At 100%,
+`make shift`'s edge check sent 20 requests at once to each route. Together with the load, that went past the limit.
+Lambda throttled about 270 invocations, and 11 of k6's requests got API Gateway's 503. The check's own throttled
+answers also kept the 100% step waiting for 290 s. The summary still said 0 failed: k6's `http_req_failed` counts every
+503 as expected, because a 503 is also the write freeze's answer. Two fixes followed:
+- `make shift-load` now counts failed checks. A request fails unless it is a 2xx, a 409, or the freeze's 503 with
+  `Retry-After`.
+- The edge check sends its 20 requests one after another.
+
+In the rerun, Lambda throttled nothing, and at most 2 executions ran at once in each function. The limit of 10 will
+matter when writes move (Phase 8).
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
