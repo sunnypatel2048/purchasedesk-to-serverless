@@ -138,6 +138,7 @@ module "serverless" {
   release_commit   = local.app_release_commit
   release_handlers = { for name, file in jsondecode(data.aws_s3_object.app_manifest[0].body).files : name => file.handler }
   snapstart        = var.app_snapstart
+  approval_limit   = var.app_approval_limit
 
   user_pool_id = data.aws_ssm_parameter.auth["user_pool_id"].value
   client_id    = data.aws_ssm_parameter.auth["client_id"].value

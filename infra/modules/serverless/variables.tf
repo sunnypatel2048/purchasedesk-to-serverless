@@ -96,3 +96,14 @@ variable "snapstart" {
   type        = bool
   default     = false
 }
+
+variable "approval_limit" {
+  description = "The largest order total orders-write may approve (legacy Web.config ApprovalLimit), in invariant format."
+  type        = string
+  default     = "25000.00"
+
+  validation {
+    condition     = can(regex("^[0-9]+(\\.[0-9]{1,4})?$", var.approval_limit))
+    error_message = "A plain decimal such as 25000.00: digits, an optional point and up to four decimals."
+  }
+}

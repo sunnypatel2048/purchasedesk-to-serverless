@@ -5,7 +5,7 @@ the GitHub Actions OIDC roles, the alerts topic (its policy lets this project's 
 rules publish), and the two account roles AWS DMS requires by name
 (`dms-vpc-role`, `dms-cloudwatch-logs-role`; [ADR-0014](../../docs/adr/0014-dms-replication-from-sql-server.md)), and
 the Cognito user pool that issues the new API's tokens: a Lite pool with no users, a domain for its token endpoint
-and the `purchasedesk/read` scope ([ADR-0015](../../docs/adr/0015-function-identity-iam-database-and-cognito.md)).
+and the `purchasedesk/read` and `purchasedesk/write` scopes ([ADR-0015](../../docs/adr/0015-function-identity-iam-database-and-cognito.md)).
 Applied by hand, rarely; CI only plans it.
 
 The pool's app client is not here: Terraform would keep its secret in state. `make secrets`, run after this layer

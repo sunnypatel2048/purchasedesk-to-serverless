@@ -87,6 +87,12 @@ variable "app_snapstart" {
   default     = false
 }
 
+variable "app_approval_limit" {
+  description = "The largest order total the new API may approve: legacy's Web.config ApprovalLimit."
+  type        = string
+  default     = "25000.00"
+}
+
 variable "app_release_commit" {
   description = "Pin an app release by commit; empty means the newest (releases/app-latest.json)."
   type        = string

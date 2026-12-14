@@ -144,10 +144,11 @@ instead. Each later phase adds to this file.
   no WAF (about $5 a month), HTTP between CloudFront and IIS inside the VPC. Production would use a custom domain
   with `TLSv1.2_2021`, logging, WAF and a certificate on IIS.
 
-## New read path (functions and API)
+## New API (functions and API Gateway)
 
-- **Who may call it**: machines with a Cognito client credentials token carrying the `purchasedesk/read` scope,
-  checked by API Gateway's JWT authorizer (issuer, audience = the app client, expiry, scope) before any function runs.
+- **Who may call it**: machines with a Cognito client credentials token carrying the `purchasedesk/read` scope for
+  the read routes, and `purchasedesk/write` to create, approve or reject orders, checked by API Gateway's JWT
+  authorizer (issuer, audience = the app client, expiry, scope) before any function runs.
   Tokens last 60 minutes. The app client's secret is generated and kept by Cognito: `make secrets` creates the client
   and stores only its ID; scripts read the secret into a private file to fetch a token, and neither appears on a
   command line or in logs ([ADR-0015](adr/0015-function-identity-iam-database-and-cognito.md)).

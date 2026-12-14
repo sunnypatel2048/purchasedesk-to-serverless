@@ -24,7 +24,8 @@ resource "aws_cognito_user_pool_domain" "clients" {
   user_pool_id = aws_cognito_user_pool.clients.id
 }
 
-# The scopes a token can carry: purchasedesk/read now; purchasedesk/write arrives with the write function (Phase 8).
+# The scopes a token can carry: purchasedesk/read for the read routes, purchasedesk/write for creating, approving and
+# rejecting orders (the orders-write function). API Gateway checks each route's scope.
 resource "aws_cognito_resource_server" "api" {
   identifier   = var.project
   name         = "${var.project}-api"
@@ -33,6 +34,11 @@ resource "aws_cognito_resource_server" "api" {
   scope {
     scope_name        = "read"
     scope_description = "Read suppliers and purchase orders"
+  }
+
+  scope {
+    scope_name        = "write"
+    scope_description = "Create purchase orders, and approve or reject them"
   }
 }
 

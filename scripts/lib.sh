@@ -131,8 +131,9 @@ dms_latency() {
 
 # with_token <command...>: runs the command with $TOKEN_HEADER naming a private file that holds
 # "Authorization: Bearer <access token>", for curl -H @file: a client credentials token for the new API (ADR-0015),
-# scope purchasedesk/read. The client secret is read from Cognito into a private file that curl reads its
-# credentials from; neither it nor the token appears on a command line or in the output.
+# scopes purchasedesk/read and purchasedesk/write, so one token calls every route. The client secret is read from
+# Cognito into a private file that curl reads its credentials from; neither it nor the token appears on a command
+# line or in the output.
 with_token() {
   local dir pool client domain status
   dir="$(mktemp -d)" # mode 700: only this user can read what goes in it
@@ -147,7 +148,8 @@ with_token() {
           --query UserPoolClient.ClientSecret --output text | tr -d '\n'
         printf '"\n'
       } > "$dir/curl.conf" \
-      && curl -fsS --max-time 20 -K "$dir/curl.conf" -d grant_type=client_credentials -d scope=purchasedesk/read \
+      && curl -fsS --max-time 20 -K "$dir/curl.conf" -d grant_type=client_credentials \
+        --data-urlencode "scope=purchasedesk/read purchasedesk/write" \
         "https://$domain.auth.$REGION.amazoncognito.com/oauth2/token" \
         | jq -er '"Authorization: Bearer " + .access_token' > "$dir/header"
   }; then
