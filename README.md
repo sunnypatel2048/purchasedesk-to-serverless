@@ -59,6 +59,7 @@ make parity    # every read golden request through the front door to legacy and 
 make coldstart # cold starts of the new functions, as Lambda reports them
 make shift ROUTE=orders-get PCT=10   # send 10% of clients to new on one read route (ROUTE=reads: all four)
 make rollback  # every route back to legacy, timed until the front door answers from legacy
+make cutover   # the write cutover, once every read route is at 100: freeze, drain, verify, writes to new
 make shift-load   # every read route to 10%, 50% and 100% under k6 load: failed requests and latency per side
 make export-check # the nightly export from S3 against the legacy program's CSV, byte for byte, day by day
 make status    # what is running and roughly what it costs (about $0.13 an hour, plus Aurora while awake)
@@ -81,6 +82,13 @@ compares the two databases: DMS's validation, then row counts and checksums per 
 changes take over a minute to arrive. With no AWS, `make db-test`
 checks the migrations against PostgreSQL 17 in Docker, and `make verify-test` checks those checksums against SQL Server
 2019 and PostgreSQL 17.
+
+`make cutover` moves the three write routes to new in one step, with a short write freeze: the front door answers
+writes 503 and the legacy app is denied its two writing procedures on SQL Server, a heartbeat proves DMS has drained,
+`make verify` must pass, DMS stops, the PostgreSQL sequences move past the copied ids, and the freeze lifts once the
+write weights have reached every edge server. It sends one test order and prints the freeze window. A failure before
+the switch is undone; after it there is no way back to legacy. `make cutover-test` runs its steps, refusals and undo
+against fake AWS commands in seconds.
 
 ## License
 
