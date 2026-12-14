@@ -55,7 +55,7 @@ export-check:  ## the export function's file against the legacy program's, byte 
 cutover:  ## the write cutover: freeze writes, drain and verify, stop DMS, reset sequences, writes to new, one test order; reads must be at 100 first (needs make up)
 	scripts/cutover.sh
 
-rollback:  ## every route back to legacy and the write freeze cleared, timed at the edge (before the write cutover only)
+rollback:  ## every route back to legacy and the write freeze cleared, timed at the edge; also undoes a write cutover stopped before the switch (refuses after it)
 	scripts/rollback.sh
 
 coldstart:  ## cold starts of the new functions: BURST=5 concurrent requests each, Lambda's init or restore time (needs make up)
