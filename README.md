@@ -28,7 +28,7 @@ traffic keeps flowing.
 | Folder | Contents |
 |---|---|
 | [`legacy/`](legacy) | The "before" system, frozen: the ASP.NET Web API 2 app, the nightly CSV export, the SQL Server schema, deterministic seed data and seven stored procedures, and their tests |
-| [`src/`](src) | The "after" system: .NET 10 Lambda functions (ASP.NET Core minimal APIs, Npgsql and Dapper) and the `PurchaseDesk.Domain` library that holds what the stored procedures did. The read functions `suppliers-read` and `orders-read`, the nightly `export`, and `orders-write` (create, approve and reject; not yet deployed) |
+| [`src/`](src) | The "after" system: .NET 10 Lambda functions (ASP.NET Core minimal APIs, Npgsql and Dapper) and the `PurchaseDesk.Domain` library that holds what the stored procedures did. The read functions `suppliers-read` and `orders-read`, the nightly `export`, and `orders-write` (create, approve and reject; deployed, but sent no writes until the cutover) |
 | [`golden/`](golden) | What the legacy system actually returns, recorded on Windows: 38 API responses and 2 export files. The definition of "equivalent" for the new system ([ADR-0009](docs/adr/0009-golden-files-define-equivalent.md)) |
 | [`docs/assessment.md`](docs/assessment.md) | The migration assessment: current state, risks, strategy per component, target architecture, sequence and rollback |
 | [`docs/sqlserver-to-postgresql.md`](docs/sqlserver-to-postgresql.md) | Column-by-column type map and the behaviour differences between the two engines |
