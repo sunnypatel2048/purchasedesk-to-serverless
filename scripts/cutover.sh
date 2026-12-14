@@ -29,7 +29,8 @@
 # instead, make rollback undoes the same. A failure after the switch is reported and nothing is undone.
 #
 # Prints one RESULT line per step and RESULT cutover freeze_s=<seconds> target_s=180 ... status=PASS|FAIL. The
-# credentials stay in private files (scripts/lib.sh) and are never printed. Uses the current AWS credentials.
+# freeze, deny and switch lines also carry epoch= (Unix seconds), which make cutover-load lines up with k6's writes.
+# The credentials stay in private files (scripts/lib.sh) and are never printed. Uses the current AWS credentials.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
@@ -109,7 +110,7 @@ weights_at=0
 
 # Inside the credential wrappers nothing exits: each failure returns, so the wrappers still delete their files.
 cutover() {
-  local started got deadline heartbeat seconds reset id body order_number key
+  local started got deadline heartbeat seconds reset id body order_number key denying
 
   step "1. The write function answers through the front door (forced to new, retried for up to 2 minutes)"
   deadline=$(( $(date +%s) + 120 ))
@@ -131,13 +132,15 @@ cutover() {
   kvs_put "$kvs" "$(frozen_put true)" || { note "ERROR: writes-frozen could not be written"; return 1; }
   started=$(date +%s)
   stage=frozen
-  echo "RESULT cutover-freeze status=PASS"
+  echo "RESULT cutover-freeze epoch=$started status=PASS"
 
   step "3. The legacy app's writes denied on SQL Server"
+  denying=$(date +%s)
   got="$(legacy_writes "$INSTANCE_ID" freeze)" || { note "ERROR: the deny did not succeed"; return 1; }
   stage=legacy
   [[ "$got" == "frozen" ]] || { note "ERROR: after the deny the legacy app's writes are $got"; return 1; }
-  echo "RESULT cutover-legacy-writes state=frozen at_s=$(since "$started") status=PASS"
+  echo "RESULT cutover-legacy-writes state=frozen at_s=$(since "$started") from_epoch=$denying epoch=$(date +%s)" \
+    "status=PASS"
 
   step "4. The nearest edge server answers writes 503 (checked every 5 s)"
   deadline=$(( started + 180 ))
@@ -213,7 +216,7 @@ SQL
   fi
   kvs_put "$kvs" "$(frozen_put false)" || { note "ERROR: writes-frozen could not be cleared"; return 1; }
   stage=switched
-  echo "RESULT cutover-switch at_s=$(since "$started") status=PASS"
+  echo "RESULT cutover-switch at_s=$(since "$started") epoch=$(date +%s) status=PASS"
   note "the writes are on new: there is no rollback to legacy from here; fix forward"
 
   step "11. A test order through the front door, until new answers it (checked every 5 s)"

@@ -8,7 +8,8 @@
 # k6 runs in Docker (image pinned below; k6 is not installed locally). The API key reaches it as a private file
 # mounted read-only, never on a command line or in an environment variable. When the new API exists, a Cognito token
 # goes the same way and every request carries both credentials, so requests the front door sends to new succeed.
-# SUMMARY_NAME names k6's JSON summary in logs/ (make shift-load reads it). Each request's time is split in the
+# SUMMARY_NAME names k6's JSON summary in logs/ (make shift-load reads it). make cutover-load also sets NOTES (the
+# tag on its orders), CUTOVER=1 and WRITE_LOG_NAME, a file in logs/ that gets one line per write. Each request's time is split in the
 # report: the server's own duration (from the legacy app's log, fetched through Systems Manager) against what the
 # client saw, the difference being the network from this machine plus CloudFront.
 set -euo pipefail
@@ -30,14 +31,17 @@ instance="$(tf_output legacy_instance_id)"
 stamp="$(date +%Y%m%d-%H%M%S)"
 summary_name="${SUMMARY_NAME:-load-$PROFILE-$stamp.json}"
 [[ "$summary_name" =~ ^[A-Za-z0-9._-]+\.json$ ]] || fail "SUMMARY_NAME is a file name ending in .json."
+write_log="${WRITE_LOG_NAME:-}"
+[[ -z "$write_log" || "$write_log" =~ ^[A-Za-z0-9._-]+\.log$ ]] || fail "WRITE_LOG_NAME is a file name ending in .log."
 api="$(tf_output api_endpoint)"
 
 step "k6 ($PROFILE) through $url"
 start_utc="$(date -u '+%Y-%m-%d %H:%M:%S')"
 # shellcheck disable=SC2317 # called through with_api_key
 run_k6() {
-  local -a token=()
+  local -a token=() writes=()
   [[ -n "${TOKEN_HEADER:-}" ]] && token=(-v "$TOKEN_HEADER:/run/token:ro" -e TOKEN_FILE=/run/token)
+  [[ -n "$write_log" ]] && writes=(--console-output "/out/$write_log")
   docker run --rm \
     -v "$ROOT/tests/load:/scripts:ro" \
     -v "$API_KEY_HEADER:/run/api-key:ro" \
@@ -45,7 +49,8 @@ run_k6() {
     ${token[@]+"${token[@]}"} \
     -e BASE_URL="$url" -e KEY_FILE=/run/api-key -e PROFILE="$PROFILE" \
     -e RATE="${RATE:-10}" -e DURATION="${DURATION:-5m}" -e SUMMARY_FILE="/out/$summary_name" \
-    "$K6_IMAGE" run --quiet /scripts/purchasedesk.js
+    -e NOTES="${NOTES:-}" -e CUTOVER="${CUTOVER:-}" -e WRITE_LOG="$([[ -n "$write_log" ]] && echo 1)" \
+    "$K6_IMAGE" run --quiet ${writes[@]+"${writes[@]}"} /scripts/purchasedesk.js
 }
 k6_status=0
 if [[ -n "$api" ]]; then

@@ -12,6 +12,13 @@
 //   RATE          requests started per second for the steady profile (default 10)
 //   DURATION      how long the steady profile runs (default 5m)
 //   SUMMARY_FILE  where to write the JSON summary
+//   NOTES         the Notes of every order it creates (default "k6 load test"), so a run's orders can be counted
+//   CUTOVER       "1" during make cutover-load: a write refused by legacy with 500 (the cutover denies legacy its
+//                 writing procedures) is counted as writes_refused_legacy, not as a failed check; make cutover-load
+//                 then checks that each one fell inside the freeze
+//   WRITE_LOG     "1": one console line per write, "WRITE ms=<epoch ms> kind=create|approve|reject status=<code>
+//                 side=<side> id=<id or -> number=<order number or ->", for make cutover-load's count (load-test.sh
+//                 sends the console to its own file)
 //
 // Every response is tagged with its route template and with the side that served it (the X-Served-By header), so
 // results read per route and "legacy vs new". A 503 with Retry-After is the router's write freeze: counted as
@@ -34,6 +41,9 @@ const CLIENTS = 100;
 const PROFILE = __ENV.PROFILE || 'baseline';
 const RATE = parseInt(__ENV.RATE || '10', 10);
 const DURATION = __ENV.DURATION || '5m';
+const NOTES = __ENV.NOTES || 'k6 load test';
+const CUTOVER = __ENV.CUTOVER === '1';
+const WRITE_LOG = __ENV.WRITE_LOG === '1';
 
 // Seed data (legacy/database/seed-expected.txt): 50 suppliers, 2,000 orders.
 const SUPPLIERS = 50;
@@ -51,6 +61,7 @@ const requestsBySide = {
   unknown: new Counter('requests_unknown'),
 };
 const frozen = new Counter('writes_frozen_503');
+const refusedByLegacy = new Counter('writes_refused_legacy');
 
 // Route tags use :id, not {id}: braces would break k6's tag selectors below.
 const ROUTES = [
@@ -113,16 +124,21 @@ function headers(clientId, json) {
   return h;
 }
 
+function sideOf(res) { return (res.headers['X-Served-By'] || res.headers['x-served-by'] || 'unknown').toLowerCase(); }
+
 function record(res, route) {
-  const side = (res.headers['X-Served-By'] || res.headers['x-served-by'] || 'unknown').toLowerCase();
+  const side = sideOf(res);
   const bucket = latencyBySide[side] ? side : 'unknown';
   const phase = exec.scenario.name === 'measure' ? 'measure' : 'warmup';
   latencyBySide[bucket].add(res.timings.duration, { route, phase });
   requestsBySide[bucket].add(1, { route, phase });
   const isFrozen = res.status === 503 && res.headers['Retry-After'] !== undefined;
   if (isFrozen) frozen.add(1, { route, phase });
-  check(res, { 'expected status': (r) => (r.status >= 200 && r.status < 300) || isFrozen || r.status === 409 },
-    { route, phase });
+  const isRefused = CUTOVER && res.status === 500 && side === 'legacy' && route.startsWith('POST ');
+  if (isRefused) refusedByLegacy.add(1, { route, phase });
+  check(res, {
+    'expected status': (r) => (r.status >= 200 && r.status < 300) || isFrozen || isRefused || r.status === 409,
+  }, { route, phase });
   return res;
 }
 
@@ -133,6 +149,13 @@ function get(path, route, clientId) {
 function post(path, body, route, clientId) {
   return record(http.post(`${BASE_URL}${path}`, JSON.stringify(body),
     { headers: headers(clientId, true), tags: { name: route } }), route);
+}
+
+// One line per write for make cutover-load: when it happened, what it was, how it was answered, and the order.
+function logWrite(res, kind, id, number) {
+  if (!WRITE_LOG) return;
+  const at = Math.round(res.timings ? Date.now() - res.timings.duration / 2 : Date.now());
+  console.log(`WRITE ms=${at} kind=${kind} status=${res.status} side=${sideOf(res)} id=${id || '-'} number=${number || '-'}`);
 }
 
 function pick(n) { return 1 + Math.floor(Math.random() * n); }
@@ -167,16 +190,20 @@ export default function (data) {
     const created = post('/api/purchase-orders', {
       SupplierId: data.activeSuppliers[pick(data.activeSuppliers.length) - 1],
       CreatedBy: 'load.test',
-      Notes: 'k6 load test',
+      Notes: NOTES,
       Lines: [
         { Sku: `LOAD-${pick(999)}`, Description: 'Load test line', Quantity: pick(5), UnitPrice: 2.345, DiscountPercent: 0 },
       ],
     }, 'POST /api/purchase-orders', clientId);
     if (created.status === 201) {
       const order = created.json();
+      logWrite(created, 'create', order.Id, order.OrderNumber);
       const decision = Math.random() < 0.7 ? 'approve' : 'reject';
-      post(`/api/purchase-orders/${order.Id}/${decision}`, { DecidedBy: 'load.approver', Version: order.Version },
-        `POST /api/purchase-orders/:id/${decision}`, clientId);
+      const decided = post(`/api/purchase-orders/${order.Id}/${decision}`,
+        { DecidedBy: 'load.approver', Version: order.Version }, `POST /api/purchase-orders/:id/${decision}`, clientId);
+      logWrite(decided, decision, order.Id, order.OrderNumber);
+    } else {
+      logWrite(created, 'create', null, null);
     }
   }
 }
@@ -205,5 +232,7 @@ function textSummary(data) {
   }
   const failed = m['http_req_failed{phase:measure}'] ? m['http_req_failed{phase:measure}'].values.rate : 0;
   const frozenCount = m.writes_frozen_503 ? m.writes_frozen_503.values.count : 0;
-  return text + `  failed requests: ${(failed * 100).toFixed(2)}%   write-freeze 503s: ${frozenCount}\n`;
+  const refusedCount = m.writes_refused_legacy ? m.writes_refused_legacy.values.count : 0;
+  return text + `  failed requests: ${(failed * 100).toFixed(2)}%   write-freeze 503s: ${frozenCount}`
+    + `   writes refused by legacy: ${refusedCount}\n`;
 }

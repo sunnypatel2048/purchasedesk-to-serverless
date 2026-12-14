@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test scripts/cutover.sh and scripts/rollback.sh without AWS: fake aws, terraform, curl and sleep commands on the PATH, and a state
+# Test scripts/cutover.sh, scripts/rollback.sh and make cutover-load's analysis without AWS: fake aws, terraform, curl and sleep commands on the PATH, and a state
 # directory standing in for the KeyValueStore, the DMS task, the legacy app's permissions and the front door.
 # make verify is replaced by a stand-in that passes or fails on demand. Nothing is left behind. Takes seconds.
 #
@@ -18,6 +18,9 @@
 # 4. A failure after the switch is reported and nothing is undone.
 # 5. make rollback still moves the reads back on its own; undoes a cutover that stopped before the switch (the
 #    freeze lifted only after the write weights at 0 had 90 seconds); and refuses once the switch has happened.
+# 6. make cutover-load's analysis (scripts/cutover-load.sh --analyse, on fixture files) passes a clean run and
+#    catches a lost order, an order k6 was not answered for, a duplicated order number, a wrong state, a refusal
+#    outside its window, a failed read, and a cutover that did not switch.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -205,6 +208,9 @@ echo "1. The cutover runs its steps in order"
 fresh; run
 expect "it passes" test "$status" == 0
 expect "  ...and prints the freeze window" has "RESULT cutover freeze_s="
+expect "  ...and the freeze, deny and switch times" grep -Eq \
+  'cutover-freeze epoch=[0-9]+ .*cutover-legacy-writes .*from_epoch=[0-9]+ epoch=[0-9]+ .*cutover-switch .*epoch=[0-9]+' \
+  <<<"$(tr '\n' ' ' <<<"$output")"
 expect "frozen, denied, weights, drained, DMS stopped, reset, unfrozen, then the test order" in_order \
   "kvs writes-frozen=true" "legacy freeze" "kvs weight:POST:/api/purchase-orders=100" "heartbeat" "dms stop" \
   "sequences reset" "kvs writes-frozen=false" "order created"
@@ -277,6 +283,71 @@ fresh 100 100 stopped frozen; rollback
 expect "after the switch: refused" test "$status" == 1
 expect "  ...with nothing changed" no_changes
 expect "  ...and says to fix forward" has "fix forward"
+
+echo "6. make cutover-load's analysis"
+fx="$work/fixtures"
+mkdir -p "$fx"
+# The cutover froze at T+100, denied legacy from T+101, switched at T+250 (T = 2000000000).
+cat > "$fx/cutover" <<'TXT'
+RESULT cutover-freeze epoch=2000000100 status=PASS
+RESULT cutover-legacy-writes state=frozen at_s=8 from_epoch=2000000101 epoch=2000000108 status=PASS
+RESULT cutover-switch at_s=150 epoch=2000000250 status=PASS
+RESULT cutover freeze_s=155 target_s=180 order=PO-002100 read_back=PASS status=PASS
+TXT
+write() { # write <seconds after T> <kind> <status> <side> [id] [number]: one line as k6's console file has it
+  printf 'time="x" level=info msg="WRITE ms=%d kind=%s status=%s side=%s id=%s number=%s"\n' \
+    "$(( (2000000000 + $1) * 1000 ))" "$2" "$3" "$4" "${5:--}" "${6:--}"
+}
+{
+  write 40 create 201 legacy 2002 PO-002002   # created on legacy; its decision is frozen out: stays Pending
+  write 50 create 201 legacy 2001 PO-002001
+  write 51 approve 200 legacy 2001 PO-002001
+  write 105 create 503 unknown                # the freeze at the nearest edge
+  write 110 create 500 legacy                 # an edge without the freeze, after the deny
+  write 120 reject 503 unknown 2002 PO-002002
+  write 260 create 201 new 2101 PO-002101     # on new after the switch
+  write 261 approve 200 new 2101 PO-002101
+  write 300 create 503 unknown                # an edge that has not seen the switch yet
+} > "$fx/writes"
+printf '2001|PO-002001|Approved\n2002|PO-002002|Pending\n2101|PO-002101|Approved\n' > "$fx/rows"
+echo '{"metrics":{"checks{phase:measure}":{"values":{"passes":500,"fails":0}}}}' > "$fx/summary"
+analyse() { # analyse [writes] [cutover] [rows] [summary]: leaves the RESULT line in $output, the exit status in $status
+  status=0
+  output="$("$ROOT/scripts/cutover-load.sh" --analyse "${1:-$fx/writes}" "${2:-$fx/cutover}" "${3:-$fx/rows}" \
+    "${4:-$fx/summary}" 2>&1)" || status=$?
+}
+analyse
+expect "a clean run passes" test "$status" == 0
+expect "  ...with every count" has "freeze_s=155 k6_frozen_s=195 k6_unavailable_s=155 failed_checks=0 writes=9 \
+frozen_503=3 refused_legacy=1 out_of_window=0 created=3 in_aurora=3 lost=0 unacknowledged=0 duplicated=0 \
+wrong_status=0 cutover=PASS status=PASS"
+grep -v 2101 "$fx/rows" > "$fx/rows-lost"; analyse "" "" "$fx/rows-lost"
+expect "an acknowledged order missing from Aurora" has "lost=1"
+{ cat "$fx/rows"; echo '2102|PO-002102|Pending'; } > "$fx/rows-extra"; analyse "" "" "$fx/rows-extra"
+expect "an order in Aurora k6 was not answered for" has "unacknowledged=1"
+{ cat "$fx/rows"; echo '2103|PO-002101|Pending'; } > "$fx/rows-dup"; analyse "" "" "$fx/rows-dup"
+expect "an order number twice" has "duplicated=1"
+sed 's/2002|PO-002002|Pending/2002|PO-002002|Rejected/' "$fx/rows" > "$fx/rows-state"; analyse "" "" "$fx/rows-state"
+expect "a decision that was refused but applied" has "wrong_status=1"
+{ cat "$fx/writes"; write 262 create 500 legacy; } > "$fx/writes-late500"; analyse "$fx/writes-late500"
+expect "legacy refusing a write after the switch" has "out_of_window=1"
+{ cat "$fx/writes"; write 400 create 503 unknown; } > "$fx/writes-late503"; analyse "$fx/writes-late503"
+expect "a 503 long after the switch" has "out_of_window=1"
+{ cat "$fx/writes"; write 90 create 500 legacy; } > "$fx/writes-early500"; analyse "$fx/writes-early500"
+expect "legacy refusing a write before the deny" has "out_of_window=1"
+echo '{"metrics":{"checks{phase:measure}":{"values":{"passes":498,"fails":2}}}}' > "$fx/summary-failed"
+analyse "" "" "" "$fx/summary-failed"
+expect "failed checks (a read that failed)" has "failed_checks=2"
+grep -v cutover-switch "$fx/cutover" > "$fx/cutover-aborted"; analyse "" "$fx/cutover-aborted"
+expect "a cutover that did not switch" has "cutover=did-not-switch"
+for name in rows-lost rows-extra rows-dup rows-state; do
+  analyse "" "" "$fx/$name"
+  expect "  ...$name fails" test "$status $(has 'status=FAIL' && echo FAIL)" == "1 FAIL"
+done
+for name in writes-late500 writes-late503 writes-early500; do
+  analyse "$fx/$name"
+  expect "  ...$name fails" test "$status $(has 'status=FAIL' && echo FAIL)" == "1 FAIL"
+done
 
 echo
 if (( failures )); then
