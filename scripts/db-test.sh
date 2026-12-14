@@ -9,7 +9,8 @@
 #    ADR-0014). The dms role can change the four tables' rows, the lag probe's heartbeat and its control schema,
 #    and nothing else; Aurora stamps each heartbeat's arrival. Each read function's user can read only its tables;
 #    the write function's user can create orders and decide them, and change nothing else.
-# 3. The runner refuses an applied migration that changed, dollar quoting, and a file without a final ';', and a
+# 3. The write cutover's sequence reset moves every identity sequence past rows copied with their own ids.
+# 4. The runner refuses an applied migration that changed, dollar quoting, and a file without a final ';', and a
 #    failing migration leaves nothing behind.
 set -euo pipefail
 
@@ -131,7 +132,33 @@ as_role_refused "orders_write cannot delete an order" orders_write "delete from 
 as_role_refused "orders_write cannot read the audit log" orders_write "select count(*) from purchasedesk.audit_log"
 as_role_refused "orders_write cannot change suppliers" orders_write "update purchasedesk.suppliers set is_active = true"
 
-echo "== 3. The runner's guards"
+echo "== 3. The write cutover's sequence reset"
+# Rows copied with their legacy ids, as DMS copies them, leave the sequences behind: the next insert would collide.
+check   "copied rows keep their ids" "
+  insert into purchasedesk.purchase_orders (id, order_number, supplier_id, created_by, row_version)
+    values (7000, 'PO-007000', 500, 'copied', '\\x0000000000000004');
+  insert into purchasedesk.purchase_order_lines (id, purchase_order_id, line_number, sku, description, quantity, unit_price, line_amount)
+    values (9000, 7000, 1, 'X', 'x', 1, 1, 1);
+  insert into purchasedesk.audit_log (id, action, purchase_order_id, actor, detail) values (5000, 'OrderCreated', 7000, 'copied', 'x')"
+reset="$(psql -X -q -v ON_ERROR_STOP=1 -At -f scripts/sql/reset-sequences.sql)"
+assert "the reset sets each identity table's sequence to its highest id" test "$reset" == "audit_log|5000|5000
+purchase_order_lines|9000|9000
+purchase_orders|7000|7000
+suppliers|500|500"
+check   "after the reset a new order, line and audit row take new ids" "
+  insert into purchasedesk.purchase_orders (order_number, supplier_id, created_by, row_version)
+    values ('PO-NEXT', 500, 'new', '\\x0000000000000005');
+  insert into purchasedesk.purchase_order_lines (purchase_order_id, line_number, sku, description, quantity, unit_price, line_amount)
+    values (7000, 2, 'X', 'x', 1, 1, 1);
+  insert into purchasedesk.audit_log (action, purchase_order_id, actor, detail) values ('OrderCreated', 7000, 'new', 'x')"
+assert "  ...each one past the copied ids" test "$(q "
+  select (select max(id) from purchasedesk.purchase_orders) = 7001
+     and (select max(id) from purchasedesk.purchase_order_lines) = 9001
+     and (select max(id) from purchasedesk.audit_log) = 5001")" == t
+assert "running the reset again changes nothing it should not" \
+  grep -qx 'purchase_orders|7001|7001' <<<"$(psql -X -q -v ON_ERROR_STOP=1 -At -f scripts/sql/reset-sequences.sql)"
+
+echo "== 4. The runner's guards"
 work="$(mktemp -d)"
 cp -R database/migrations "$work/changed"
 printf '\n-- edited after it was applied\n' >> "$work/changed/0001_create_schema.sql"
