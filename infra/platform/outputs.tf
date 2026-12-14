@@ -98,6 +98,11 @@ output "write_function_name" {
   value       = try(module.serverless[0].write_function_name, "")
 }
 
+output "idempotency_table_name" {
+  description = "The DynamoDB table of order creation's idempotency keys (empty when the app is off)."
+  value       = try(module.serverless[0].idempotency_table_name, "")
+}
+
 output "export_function_name" {
   description = "The export function (Phase 7.4); empty when the app is off."
   value       = try(module.serverless[0].export_function_name, "")

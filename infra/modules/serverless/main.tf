@@ -8,8 +8,9 @@
 # Phase 6.6) works only on published versions, so the switch below changes nothing else.
 #
 # The API functions need nothing outside the VPC: the database token is signed locally with the role's credentials,
-# and their logs go out through Lambda itself. The export also writes to S3, through the free gateway endpoint. The
-# code comes from releases/app/<commit>/ (app-release.yml).
+# and their logs go out through Lambda itself. The export also writes to S3, and orders-write keeps its idempotency
+# keys in DynamoDB (idempotency.tf), each through its free gateway endpoint. The code comes from
+# releases/app/<commit>/ (app-release.yml).
 
 data "aws_caller_identity" "current" {}
 
@@ -55,8 +56,11 @@ locals {
 
   # What each function needs in its environment besides the database.
   extra_environment = {
-    "orders-write" = { Orders__ApprovalLimit = var.approval_limit } # legacy's Web.config ApprovalLimit
-    "export"       = { EXPORT_BUCKET = aws_s3_bucket.exports.id }
+    "orders-write" = {
+      Orders__ApprovalLimit  = var.approval_limit # legacy's Web.config ApprovalLimit
+      Idempotency__TableName = aws_dynamodb_table.idempotency.name
+    }
+    "export" = { EXPORT_BUCKET = aws_s3_bucket.exports.id }
   }
 
   # The functions API Gateway calls, and each route's function.
@@ -64,11 +68,11 @@ locals {
   routes        = merge([for function, f in local.api_functions : { for route in f.routes : route => function }]...)
 }
 
-# ---------------------------------------------------------------- network: out to Aurora 5432 and S3, nothing in
+# ---------------------------------------------------------------- network: out to Aurora 5432, S3 and DynamoDB, nothing in
 
 resource "aws_security_group" "functions" {
   name        = "${var.name}-functions"
-  description = "Functions: out to Aurora 5432 and S3 443 only"
+  description = "Functions: out to Aurora 5432, and S3 and DynamoDB 443, only"
   vpc_id      = var.vpc_id
 
   tags = { Name = "${var.name}-functions" }

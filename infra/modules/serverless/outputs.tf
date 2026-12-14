@@ -37,3 +37,8 @@ output "security_group_id" {
   description = "The functions' security group."
   value       = aws_security_group.functions.id
 }
+
+output "idempotency_table_name" {
+  description = "The DynamoDB table of order creation's idempotency keys."
+  value       = aws_dynamodb_table.idempotency.name
+}
