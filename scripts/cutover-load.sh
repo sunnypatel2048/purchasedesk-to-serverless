@@ -42,7 +42,7 @@ analyse() {
     return 1
   fi
   sed -n 's/.*msg="WRITE \(.*\)".*/\1/p' "$writes" \
-    | awk -v freeze="$freeze" -v deny="$deny" -v switch="$switch" -v early="$EARLY" -v spread="$SPREAD" \
+    | awk -v freeze="$freeze" -v deny="$deny" -v switched="$switch" -v early="$EARLY" -v spread="$SPREAD" \
         -v freeze_s="${freeze_s:-none}" -v cutover_status="${cutover_status:-FAIL}" -v failed="$failed" -v rows="$rows" '
       function field(name,   i, kv) {
         for (i = 1; i <= NF; i++) { split($i, kv, "="); if (kv[1] == name) return kv[2] }
@@ -64,19 +64,19 @@ analyse() {
         writes++
         if (status == 503) {
           frozen++
-          if (t < freeze - early || t > switch + spread) out_of_window++
+          if (t < freeze - early || t > switched + spread) out_of_window++
           if (!first503 || t < first503) first503 = t
           if (t > last503) last503 = t
           if (!first_refused || t < first_refused) first_refused = t
         } else if (status == 500 && side == "legacy") {
           refused++
-          if (t < deny - early || t > switch + early) out_of_window++
+          if (t < deny - early || t > switched + early) out_of_window++
           if (!first_refused || t < first_refused) first_refused = t
         }
         if (kind == "create" && status == 201) {
           if (id in acknowledged) duplicated++
           acknowledged[id] = number; expected[id] = "Pending"; created++
-          if (side == "new" && t >= switch && (!first_new || t < first_new)) first_new = t
+          if (side == "new" && t >= switched && (!first_new || t < first_new)) first_new = t
         }
         if ((kind == "approve" || kind == "reject") && status == 200)
           expected[id] = (kind == "approve" ? "Approved" : "Rejected")
