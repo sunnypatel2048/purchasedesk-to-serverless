@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
@@ -177,6 +179,80 @@ public class WriteParityTests(WriteParityFixture replay) : IClassFixture<WritePa
         var differences = ResponseComparer.Compare(golden.Expected, replay.Responses[name], golden.TimesAreNow);
         Assert.True(differences.Count == 0,
             $"{name}: {differences.Count} difference(s) from golden/api/{name}.json:\n  " + string.Join("\n  ", differences));
+    }
+
+    // The write golden files that answered with an order, in recorded order, each with its order parsed.
+    private static IEnumerable<(GoldenFile File, JsonElement Order)> AnsweredWithAnOrder() =>
+        GoldenCatalog.Writes.OrderBy(g => g.Name, StringComparer.Ordinal)
+            .Where(g => g.Expected.Status is 200 or 201)
+            .Select(g => (g, JsonDocument.Parse(g.Expected.Body).RootElement.Clone()));
+
+    [Fact]
+    public async Task Each_order_is_stored_as_its_last_golden_response_shows_it()
+    {
+        SkipUnlessSet();
+        var last = AnsweredWithAnOrder().GroupBy(a => a.Order.GetProperty("Id").GetInt32()).Select(g => g.Last()).ToList();
+        Assert.Equal([2001, 2002, 2003, 2004], last.Select(a => a.Order.GetProperty("Id").GetInt32()).Order());
+
+        foreach (var (file, order) in last)
+        {
+            var id = order.GetProperty("Id").GetInt32();
+            using var response = await replay.Orders.GetAsync($"/api/purchase-orders/{id}", TestContext.Current.CancellationToken);
+            var actual = new ResponseSnapshot((int)response.StatusCode, response.Content.Headers.ContentType?.ToString(),
+                null, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            // GET answers 200 with the order and no Location; the body is what the golden write answered last.
+            var expected = file.Expected with { Status = 200, Location = null };
+            var differences = ResponseComparer.Compare(expected, actual, timesAreNow: true);
+            Assert.True(differences.Count == 0,
+                $"order {id} as stored, against {file.Name}: {differences.Count} difference(s):\n  " + string.Join("\n  ", differences));
+        }
+    }
+
+    [Fact]
+    public async Task Only_the_recorded_orders_and_their_lines_were_added()
+    {
+        SkipUnlessSet();
+        var created = AnsweredWithAnOrder().Where(a => a.File.Expected.Status == 201).ToList();
+        var lines = created.Sum(a => a.Order.GetProperty("Lines").GetArrayLength());
+
+        Assert.Equal(created.Count, await replay.ScalarAsync("select count(*) from purchasedesk.purchase_orders where id > 2000"));
+        Assert.Equal(lines, await replay.ScalarAsync(
+            $"select count(*) from purchasedesk.purchase_order_lines where id > {replay.SeedMaxLineId}"));
+        Assert.Equal(lines, await replay.ScalarAsync(
+            $"select count(*) from purchasedesk.purchase_order_lines where id > {replay.SeedMaxLineId} and purchase_order_id > 2000"));
+    }
+
+    [Fact]
+    public async Task Each_accepted_write_left_legacys_audit_row()
+    {
+        SkipUnlessSet();
+        // As the procedures write them: usp_CreatePurchaseOrder's CONCAT(N'Created ', OrderNumber, N' for ',
+        // CONVERT(varchar(30), TotalAmount, 0)), money style 0 being two decimals with no separators, and
+        // usp_SetPurchaseOrderStatus's CONCAT(Status, N' ', OrderNumber).
+        var expected = AnsweredWithAnOrder().Select(a =>
+        {
+            var order = a.Order;
+            var number = order.GetProperty("OrderNumber").GetString();
+            var id = order.GetProperty("Id").GetInt32();
+            if (a.File.Expected.Status == 201)
+            {
+                var total = Math.Round(order.GetProperty("TotalAmount").GetDecimal(), 2, MidpointRounding.AwayFromZero);
+                return $"OrderCreated|{id}|{order.GetProperty("CreatedBy").GetString()}|Created {number} for "
+                    + total.ToString("0.00", CultureInfo.InvariantCulture);
+            }
+            var status = order.GetProperty("Status").GetString();
+            return $"Order{status}|{id}|{order.GetProperty("DecidedBy").GetString()}|{status} {number}";
+        }).ToList();
+
+        await using var command = replay.Admin!.CreateCommand(
+            $"select action, purchase_order_id, actor, detail from purchasedesk.audit_log where id > {replay.SeedMaxAuditId} order by id");
+        await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+        var actual = new List<string>();
+        while (await reader.ReadAsync(TestContext.Current.CancellationToken))
+            actual.Add($"{reader.GetString(0)}|{reader.GetInt32(1)}|{reader.GetString(2)}|{reader.GetString(3)}");
+
+        Assert.Equal(6, expected.Count); // four orders created, one approved, one rejected
+        Assert.Equal(expected, actual);
     }
 
     [Fact]
