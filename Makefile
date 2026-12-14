@@ -55,8 +55,8 @@ export-check:  ## the export function's file against the legacy program's, byte 
 cutover:  ## the write cutover: freeze writes, drain and verify, stop DMS, reset sequences, writes to new, one test order; reads must be at 100 first; ABORT=1 undoes it just before the switch (needs make up)
 	ABORT="$(ABORT)" scripts/cutover.sh
 
-cutover-load:  ## make cutover under k6 load (RATE=10): failed requests, the freeze as k6 saw it, and every acknowledged order counted in Aurora (needs make up, reads at 100)
-	RATE="$(RATE)" scripts/cutover-load.sh
+cutover-load:  ## make cutover under k6 load (RATE=10): failed requests, the freeze as k6 saw it, and every acknowledged order counted in Aurora; ABORT=1 rehearses an abort and counts on SQL Server (needs make up, reads at 100)
+	ABORT="$(ABORT)" RATE="$(RATE)" scripts/cutover-load.sh
 
 rollback:  ## every route back to legacy and the write freeze cleared, timed at the edge; also undoes a write cutover stopped before the switch (refuses after it)
 	scripts/rollback.sh
