@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The write cutover (Phase 8): move the three write routes from legacy to new, once, with a short write freeze.
 #
-#   make cutover    every read route must already be at 100 on new (make shift ROUTE=reads PCT=100)
+#   make cutover            every read route must already be at 100 on new (make shift ROUTE=reads PCT=100)
+#   make cutover ABORT=1    a rehearsal: steps 1 to 9 for real, then the undo instead of the switch
 #
 #  1. Refuse unless every read route is at 100, the write routes at 0, writes-frozen false, DMS running, the
 #     legacy app's writes open, and the write function answers through the front door (forced to new, an order with
@@ -25,11 +26,18 @@
 #     until it answers 201 from new, then read back. The freeze ends at that 201.
 #
 # Any failure in steps 3 to 9 is undone before exiting 1: write weights back to 0, legacy's writes restored, DMS
-# resumed, and, once the weights have had 90 seconds to spread, writes-frozen = false. If the run is interrupted
-# instead, make rollback undoes the same. A failure after the switch is reported and nothing is undone.
+# resumed, and, once the weights have had 90 seconds to spread, writes-frozen = false; then DMS must be running
+# again. If the run is interrupted instead, make rollback undoes the same. A failure after the switch is reported and
+# nothing is undone.
+#
+# ABORT=1 stops after step 9, the last moment before the switch, and runs the same undo: DMS stopped and the
+# sequences reset make it the fullest one. It exits 0 when the undo is complete (RESULT cutover status=ABORTED
+# stage=dms requested=yes), 1 otherwise. Earlier stopping points undo a part of the same; make cutover-test covers
+# each of them.
 #
 # Prints one RESULT line per step and RESULT cutover freeze_s=<seconds> target_s=180 ... status=PASS|FAIL. The
 # freeze, deny and switch lines also carry epoch= (Unix seconds), which make cutover-load lines up with k6's writes.
+# The abort and the undo also print epoch= times (RESULT cutover-abort, RESULT cutover-undo), for make cutover-load.
 # The credentials stay in private files (scripts/lib.sh) and are never printed. Uses the current AWS credentials.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
@@ -39,6 +47,8 @@ SPREAD=90          # seconds the weights get to reach every edge server before t
 CLIENT_ID="cutover-check"
 # Refused by both sides with 400 (golden file write-08), and while legacy is denied with 500: never written.
 NO_LINES='{"SupplierId":1,"CreatedBy":"make.cutover","Notes":"Write cutover probe","Lines":[]}'
+ABORT="${ABORT:-}"
+[[ -z "$ABORT" || "$ABORT" == 1 ]] || fail "ABORT is 1 (a rehearsal: undo instead of the switch) or unset."
 
 check_bucket_pins
 log_to cutover
@@ -107,6 +117,7 @@ note "legacy writes: $legacy"
 # Where the run got to, for the undo: nothing, frozen, legacy (denied), weights (written), dms (stopped), switched.
 stage=nothing
 weights_at=0
+aborted=0
 
 # Inside the credential wrappers nothing exits: each failure returns, so the wrappers still delete their files.
 cutover() {
@@ -208,6 +219,13 @@ SQL
   done <<<"$reset"
   echo "RESULT cutover-sequences tables=$(wc -l <<<"$reset" | tr -d ' ') at_s=$(since "$started") status=PASS"
 
+  if [[ "$ABORT" == 1 ]]; then
+    step "10. Abort, as asked (ABORT=1): the undo instead of the switch"
+    echo "RESULT cutover-abort at_s=$(since "$started") epoch=$(date +%s) status=PASS"
+    aborted=1
+    return 1
+  fi
+
   step "10. The switch: writes-frozen = false"
   seconds=$(( SPREAD - $(since "$weights_at") ))
   if (( seconds > 0 )); then
@@ -254,7 +272,7 @@ SQL
 
 # Undo a cutover that stopped before the switch, step by step in reverse; returns 1 if any part failed.
 undo() {
-  local bad=0 seconds
+  local bad=0 seconds thawed unfrozen dms deadline
   step "Undoing the cutover (stopped at: $stage)"
   if [[ "$stage" == "dms" ]]; then
     if aws dms start-replication-task --region "$REGION" --replication-task-arn "$TASK_ARN" \
@@ -279,6 +297,7 @@ undo() {
   else
     note "ERROR: the legacy app's writes could not be restored"; bad=1
   fi
+  thawed=$(date +%s)
   if (( bad )); then
     note "ERROR: writes-frozen stays true, so neither side takes writes; fix the above, then run make rollback"
     return 1
@@ -289,7 +308,26 @@ undo() {
     sleep "$seconds"
   fi
   kvs_put "$kvs" "$(frozen_put false)" || { note "ERROR: writes-frozen could not be cleared: run make rollback"; return 1; }
+  unfrozen=$(date +%s)
   note "writes-frozen = false: writes go to legacy again"
+  dms="untouched"
+  if [[ "$stage" == "dms" ]]; then
+    # Checked after the freeze is lifted, so a slow resume does not hold writes back: legacy is the system of record.
+    deadline=$(( $(date +%s) + 300 ))
+    until [[ "$(dms_status)" == "running" ]]; do
+      if (( $(date +%s) >= deadline )); then
+        note "ERROR: the DMS task is $(dms_status) 5 minutes after the resume: writes go to legacy, but Aurora is not"
+        note "kept in step with them until the task runs again"
+        echo "RESULT cutover-undo stage=$stage thawed_epoch=$thawed unfrozen_epoch=$unfrozen dms=$(dms_status)" \
+          "status=FAIL"
+        return 1
+      fi
+      sleep 5
+    done
+    dms="running"
+    note "DMS task running"
+  fi
+  echo "RESULT cutover-undo stage=$stage thawed_epoch=$thawed unfrozen_epoch=$unfrozen dms=$dms status=PASS"
 }
 
 if with_api_key with_token with_override cutover; then
@@ -304,7 +342,12 @@ if [[ "$stage" == "nothing" ]]; then
   fail "The cutover did not start, and nothing changed (details above; full log in logs/)."
 fi
 if undo; then
-  echo "RESULT cutover status=ABORTED stage=$stage"
+  if (( aborted )); then
+    echo "RESULT cutover status=ABORTED stage=$stage requested=yes"
+    echo "================ make cutover ABORT=1: undone in $(elapsed); writes go to legacy ================"
+    exit 0
+  fi
+  echo "RESULT cutover status=ABORTED stage=$stage requested=no"
   fail "The cutover stopped before the switch and was undone: writes go to legacy (details above; full log in logs/)."
 fi
 echo "RESULT cutover status=FAIL stage=$stage undo=FAIL"
