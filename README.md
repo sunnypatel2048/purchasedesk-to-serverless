@@ -41,7 +41,8 @@ GitHub's Windows runners against SQL Server 2019 ([`legacy.yml`](.github/workflo
 The new functions run on a Mac with no AWS. `make dev-db` starts PostgreSQL 17 in Docker holding exactly the legacy
 seed: SQL Server 2019 loads the legacy scripts, the rows are copied across, and `verify.sh`'s checksums prove the copy.
 `make run-suppliers` and `make run-orders` serve the read routes on ports 5101 and 5102, and `make run-orders-write`
-the write routes on 5103, against a second copy of the seed so writes never change what the read tests count.
+the write routes on 5103, against a second copy of the seed so writes never change what the read tests count, and
+DynamoDB Local for order creation's idempotency keys.
 `make app-test` runs the unit and integration tests ([`app.yml`](.github/workflows/app.yml) runs it on every pull
 request), each function signed in as its own database user. `make package-app` builds the Lambda zips and their manifest; on merge,
 [`app-release.yml`](.github/workflows/app-release.yml) publishes them to the artifact bucket keyed by commit.

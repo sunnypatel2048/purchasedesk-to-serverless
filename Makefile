@@ -81,8 +81,9 @@ run-suppliers:  ## the suppliers-read function on http://127.0.0.1:5101, against
 run-orders:  ## the orders-read function on http://127.0.0.1:5102, against make dev-db
 	cd src && ConnectionStrings__PurchaseDesk="$(DEV_DB)" dotnet run --project PurchaseDesk.OrdersRead --urls http://127.0.0.1:5102
 
-run-orders-write:  ## the orders-write function on http://127.0.0.1:5103, against make dev-db's purchasedesk_writes
+run-orders-write:  ## the orders-write function on http://127.0.0.1:5103, against make dev-db's purchasedesk_writes and DynamoDB Local
 	cd src && ConnectionStrings__PurchaseDesk="$(DEV_DB_WRITES)" Orders__ApprovalLimit=25000.00 \
+	  Idempotency__TableName=purchasedesk-idempotency Idempotency__ServiceUrl="$(DEV_DYNAMODB)" \
 	  dotnet run --project PurchaseDesk.OrdersWrite --urls http://127.0.0.1:5103
 
 lint-infra:  ## terraform fmt, tflint, Checkov and packer validate over infra/ (the same checks CI runs)
