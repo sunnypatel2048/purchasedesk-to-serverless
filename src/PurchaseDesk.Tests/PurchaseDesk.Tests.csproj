@@ -12,5 +12,6 @@
     <ProjectReference Include="../PurchaseDesk.ParityCheck/PurchaseDesk.ParityCheck.csproj" />
     <ProjectReference Include="../PurchaseDesk.SuppliersRead/PurchaseDesk.SuppliersRead.csproj" />
     <ProjectReference Include="../PurchaseDesk.OrdersRead/PurchaseDesk.OrdersRead.csproj" />
+    <ProjectReference Include="../PurchaseDesk.NightlyExport/PurchaseDesk.NightlyExport.csproj" />
   </ItemGroup>
 </Project>
