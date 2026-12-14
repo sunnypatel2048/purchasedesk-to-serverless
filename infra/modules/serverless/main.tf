@@ -1,4 +1,5 @@
-# The new read path (Phase 6.3): the two read functions behind an API Gateway HTTP API (ADR-0006, ADR-0015).
+# The new read path (Phase 6.3): the two read functions behind an API Gateway HTTP API (ADR-0006, ADR-0015), and the
+# nightly export (Phase 7.4, export.tf), which no route reaches.
 #
 #   caller --JWT--> API Gateway (Cognito authorizer, scope purchasedesk/read) --> Lambda in the private subnets
 #          --IAM token over TLS--> Aurora, as the function's own read-only database user
@@ -6,34 +7,47 @@
 # API Gateway calls each function's "live" alias, which points at its newest published version. SnapStart (ADR-0006,
 # Phase 6.6) works only on published versions, so the switch below changes nothing else.
 #
-# The functions need nothing outside the VPC: the database token is signed locally with the role's credentials, and
-# their logs go out through Lambda itself. The code comes from releases/app/<commit>/ (app-release.yml).
+# The read functions need nothing outside the VPC: the database token is signed locally with the role's credentials,
+# and their logs go out through Lambda itself. The export also writes to S3, through the free gateway endpoint. The
+# code comes from releases/app/<commit>/ (app-release.yml).
 
 data "aws_caller_identity" "current" {}
 
 locals {
   account_id = data.aws_caller_identity.current.account_id
 
-  # Each function: its database user (migration 0004) and the routes it serves.
+  # Each function: its database user (migrations 0004 and 0005), the routes it serves, its memory and timeout.
   functions = {
     "suppliers-read" = {
       database_user = "suppliers_read"
       routes        = ["GET /api/suppliers", "GET /api/suppliers/{id}"]
+      memory_size   = 1024 # CPU scales with memory; cold starts are measured in Phase 6.6
+      timeout       = 30   # API Gateway's limit; an Aurora resume takes about 15 s
     }
     "orders-read" = {
       database_user = "orders_read"
       routes        = ["GET /api/purchase-orders", "GET /api/purchase-orders/{id}"]
+      memory_size   = 1024
+      timeout       = 30
+    }
+    "export" = {
+      database_user = "export_read"
+      routes        = [] # run by EventBridge Scheduler (export.tf), not through the API
+      memory_size   = 512
+      timeout       = 120 # the legacy program's command timeout
     }
   }
 
-  routes = merge([for function, f in local.functions : { for route in f.routes : route => function }]...)
+  # The functions API Gateway calls, and each route's function.
+  api_functions = { for name, f in local.functions : name => f if length(f.routes) > 0 }
+  routes        = merge([for function, f in local.api_functions : { for route in f.routes : route => function }]...)
 }
 
-# ---------------------------------------------------------------- network: out to Aurora 5432, nothing in
+# ---------------------------------------------------------------- network: out to Aurora 5432 and S3, nothing in
 
 resource "aws_security_group" "functions" {
   name        = "${var.name}-functions"
-  description = "Read functions: out to Aurora 5432 only"
+  description = "Functions: out to Aurora 5432 and S3 443 only"
   vpc_id      = var.vpc_id
 
   tags = { Name = "${var.name}-functions" }
@@ -48,9 +62,23 @@ resource "aws_vpc_security_group_egress_rule" "to_aurora" {
   referenced_security_group_id = var.database_security_group_id
 }
 
+# S3 through the gateway endpoint, for the export. Only the export's role may write, and only to its bucket.
+data "aws_ec2_managed_prefix_list" "s3" {
+  name = "com.amazonaws.${var.region}.s3"
+}
+
+resource "aws_vpc_security_group_egress_rule" "to_s3" {
+  security_group_id = aws_security_group.functions.id
+  description       = "S3 through the gateway endpoint"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  prefix_list_id    = data.aws_ec2_managed_prefix_list.s3.id
+}
+
 resource "aws_vpc_security_group_ingress_rule" "aurora_from_functions" {
   security_group_id            = var.database_security_group_id
-  description                  = "PostgreSQL from the read functions"
+  description                  = "PostgreSQL from the functions"
   ip_protocol                  = "tcp"
   from_port                    = 5432
   to_port                      = 5432
@@ -124,7 +152,7 @@ resource "aws_cloudwatch_log_group" "function" {
 resource "aws_lambda_function" "this" {
   #checkov:skip=CKV_AWS_50:X-Ray tracing arrives with the dashboard and alarms (Phase 9.2)
   #checkov:skip=CKV_AWS_115:No reserved concurrency: it would come out of the account's small unreserved pool; API Gateway throttling caps load
-  #checkov:skip=CKV_AWS_116:Invoked synchronously by API Gateway, which returns the error; a dead-letter queue applies to async invokes
+  #checkov:skip=CKV_AWS_116:Reads are invoked synchronously by API Gateway; a failed export is retried by Lambda and rerun with a date
   #checkov:skip=CKV_AWS_173:The environment holds no secrets (database host and user name); the AWS managed key encrypts it
   #checkov:skip=CKV_AWS_272:Code integrity comes from the release: immutable keys by commit and SHA-256 checked in CI (ADR-0010)
   for_each = local.functions
@@ -135,8 +163,8 @@ resource "aws_lambda_function" "this" {
   runtime       = "dotnet10"
   architectures = ["arm64"]
   handler       = var.release_handlers["${each.key}.zip"]
-  memory_size   = 1024 # CPU scales with memory; cold starts are measured in Phase 6.6
-  timeout       = 30   # API Gateway's limit; an Aurora resume takes about 15 s
+  memory_size   = each.value.memory_size
+  timeout       = each.value.timeout
   publish       = true # every change is a new version, which the live alias follows
 
   # Lambda initialises the version once, runs the warm-up requests (ReadApi.CreateBuilder) and snapshots it; a cold
@@ -157,11 +185,11 @@ resource "aws_lambda_function" "this" {
   }
 
   environment {
-    variables = {
+    variables = merge({
       # No password: the user has none, and the function signs in with an IAM token (ADR-0015).
       ConnectionStrings__PurchaseDesk = "Host=${var.database_endpoint};Port=${var.database_port};Database=${var.database_name};Username=${each.value.database_user}"
       Database__IamAuthentication     = "true"
-    }
+    }, each.key == "export" ? { EXPORT_BUCKET = aws_s3_bucket.exports.id } : {})
   }
 
   logging_config {
@@ -181,7 +209,7 @@ resource "aws_lambda_alias" "live" {
   for_each = local.functions
 
   name             = "live"
-  description      = "What API Gateway calls: the newest published version"
+  description      = "What API Gateway or the schedule calls: the newest published version"
   function_name    = aws_lambda_function.this[each.key].function_name
   function_version = aws_lambda_function.this[each.key].version
 }
@@ -208,7 +236,7 @@ resource "aws_apigatewayv2_authorizer" "cognito" {
 }
 
 resource "aws_apigatewayv2_integration" "function" {
-  for_each = local.functions
+  for_each = local.api_functions
 
   api_id                 = aws_apigatewayv2_api.this.id
   integration_type       = "AWS_PROXY"
@@ -229,7 +257,7 @@ resource "aws_apigatewayv2_route" "this" {
 }
 
 resource "aws_lambda_permission" "api" {
-  for_each = local.functions
+  for_each = local.api_functions
 
   statement_id  = "AllowApiGateway"
   action        = "lambda:InvokeFunction"
