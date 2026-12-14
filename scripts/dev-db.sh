@@ -109,6 +109,10 @@ pg -At -F $'\t' -f /work/verify-postgres.sql > "$work/postgres.out"
 
 # The write tests get their own copy, so the orders they create never change what the read tests count.
 pg -d postgres -c "create database purchasedesk_writes template purchasedesk" >/dev/null
+# And an untouched one that nothing connects to: write parity copies it before each replay of the golden scenario,
+# which needs the seed exactly as recorded (the first new order is 2001).
+pg -d postgres -c "create database purchasedesk_seed template purchasedesk" >/dev/null
+pg -d postgres -c "alter database purchasedesk_seed allow_connections false" >/dev/null
 
 # The idempotency table, keyed as on AWS (infra/modules/serverless): Powertools' default attribute names.
 dynamodb() { AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AWS_REGION=us-east-1 AWS_PAGER="" \
@@ -123,7 +127,7 @@ cat <<EOF
 PostgreSQL is running in the container $POSTGRES. Connection string for the functions and the tests:
   Host=127.0.0.1;Port=$PORT;Database=purchasedesk;Username=postgres;Password=$PASSWORD
 The functions' own users (as on AWS, but with this local password): suppliers_read, orders_read, export_read and orders_write.
-The write tests use a copy of the seed, the database purchasedesk_writes.
+The write tests use a copy of the seed, the database purchasedesk_writes; write parity copies purchasedesk_seed.
 DynamoDB Local runs in the container $DYNAMODB on http://127.0.0.1:$DYNAMODB_PORT, with the table $IDEMPOTENCY_TABLE.
 Remove it with: make dev-db-down
 EOF
