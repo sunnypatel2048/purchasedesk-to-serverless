@@ -52,8 +52,8 @@ shift-load:  ## move every read route under k6 load: STEPS="10 50 100" (default)
 export-check:  ## the export function's file against the legacy program's, byte for byte: DAYS="2026-01-14 ..." (default: golden days, an empty day, today); and the schedule (needs make up)
 	DAYS="$(DAYS)" scripts/export-check.sh
 
-cutover:  ## the write cutover: freeze writes, drain and verify, stop DMS, reset sequences, writes to new, one test order; reads must be at 100 first (needs make up)
-	scripts/cutover.sh
+cutover:  ## the write cutover: freeze writes, drain and verify, stop DMS, reset sequences, writes to new, one test order; reads must be at 100 first; ABORT=1 undoes it just before the switch (needs make up)
+	ABORT="$(ABORT)" scripts/cutover.sh
 
 cutover-load:  ## make cutover under k6 load (RATE=10): failed requests, the freeze as k6 saw it, and every acknowledged order counted in Aurora (needs make up, reads at 100)
 	RATE="$(RATE)" scripts/cutover-load.sh

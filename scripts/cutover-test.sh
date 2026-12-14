@@ -14,7 +14,8 @@
 # 2. It refuses, changing nothing, when a read route is not at 100, the write routes have moved, DMS is not running,
 #    the legacy app's writes are already denied, or the write function does not answer.
 # 3. A failure before the switch is undone: write weights back to 0, the legacy app's writes restored, DMS resumed
-#    if it was stopped, and the freeze lifted only after the weights at 0 had 90 seconds.
+#    if it was stopped, and the freeze lifted only after the weights at 0 had 90 seconds. ABORT=1 runs the same undo
+#    after the sequence reset, instead of the switch, and exits 0; a real failure in such a run still exits 1.
 # 4. A failure after the switch is reported and nothing is undone.
 # 5. make rollback still moves the reads back on its own; undoes a cutover that stopped before the switch (the
 #    freeze lifted only after the write weights at 0 had 90 seconds); and refuses once the switch has happened.
@@ -38,7 +39,7 @@ chmod +x "$work/repo/scripts/"*.sh
 
 # ---------------------------------------------------------------- the fakes
 # State, in $STATE: kvs (key<TAB>value lines), dms (task status), legacy (open or frozen), events (what changed, in
-# order). Failures on demand: FAKE_NEW_WRITE, FAKE_VERIFY, FAKE_RESET, FAKE_READ_BACK.
+# order). Failures on demand: FAKE_NEW_WRITE, FAKE_VERIFY, FAKE_RESET, FAKE_READ_BACK, FAKE_DMS_RESUME.
 
 cat > "$work/bin/terraform" <<'SH'
 #!/usr/bin/env bash
@@ -77,7 +78,7 @@ case "$1 $2" in
     done < <(arg --puts "$@" | jq -r '.[] | [.Key, .Value] | @tsv') ;;
   "dms describe-replication-tasks") cat "$STATE/dms" ;;
   "dms stop-replication-task") echo stopped > "$STATE/dms"; event "dms stop" ;;
-  "dms start-replication-task") echo running > "$STATE/dms"; event "dms resume" ;;
+  "dms start-replication-task") echo "${FAKE_DMS_RESUME:-running}" > "$STATE/dms"; event "dms resume" ;;
   "ssm get-parameter") echo "fake-parameter" ;;
   "ssm send-command") jq -r '.commands[0]' "$(arg --parameters "$@" | sed 's|^file://||')" > "$STATE/command"; echo cmd-1 ;;
   "ssm wait") ;;
@@ -252,6 +253,31 @@ expect "  ...DMS resumed, weights back to 0, legacy restored, then unfrozen" in_
   "dms stop" "dms resume" "kvs weight:POST:/api/purchase-orders=0" "legacy thaw" "kvs writes-frozen=false"
 expect "  ...afterwards: DMS running, writes at 0, not frozen, legacy open" test \
   "$(cat "$STATE/dms") $(writes_at) $(kvs writes-frozen) $(cat "$STATE/legacy")" == "running 0 0 0 false open"
+
+fresh; run ABORT=1
+expect "ABORT=1: undone after the sequence reset, exit 0" test "$status" == 0
+expect "  ...reported as asked for" has "RESULT cutover status=ABORTED stage=dms requested=yes"
+expect "  ...with the abort and undo times" grep -Eq \
+  'cutover-abort at_s=[0-9]+ epoch=[0-9]+ .*cutover-undo stage=dms thawed_epoch=[0-9]+ unfrozen_epoch=[0-9]+ dms=running status=PASS' \
+  <<<"$(tr '\n' ' ' <<<"$output")"
+expect "  ...reset, then DMS resumed, weights back to 0, legacy restored, then unfrozen" in_order \
+  "sequences reset" "dms resume" "kvs weight:POST:/api/purchase-orders=0" "legacy thaw" "kvs writes-frozen=false"
+expect "  ...the freeze is lifted only after the weights at 0 had 90 s" waited_before_unfreeze
+expect "  ...never switched: lifted once, and no test order" test \
+  "$(grep -c 'writes-frozen=false\|order created' "$STATE/events")" == 1
+expect "  ...afterwards: DMS running, writes at 0, not frozen, legacy open" test \
+  "$(cat "$STATE/dms") $(writes_at) $(kvs writes-frozen) $(cat "$STATE/legacy")" == "running 0 0 0 false open"
+fresh; run ABORT=1 FAKE_DMS_RESUME=starting
+expect "ABORT=1, DMS not running 5 minutes after the resume: exit 1, undo FAIL" test \
+  "$status $(has 'dms=starting status=FAIL' && echo dms) $(has 'undo=FAIL' && echo undo)" == "1 dms undo"
+expect "  ...but writes go to legacy: not frozen, writes at 0, legacy open" test \
+  "$(kvs writes-frozen) $(writes_at) $(cat "$STATE/legacy")" == "false 0 0 0 open"
+fresh; run ABORT=1 FAKE_VERIFY=FAIL
+expect "ABORT=1 with a real failure first: exit 1, not as asked" test \
+  "$status $(has 'requested=no' && echo no)" == "1 no"
+fresh; run ABORT=yes
+expect "ABORT=yes: refused" test "$status" == 1
+expect "  ...with nothing changed" no_changes
 
 echo "4. A failure after the switch is not undone"
 fresh; run FAKE_READ_BACK="404 new"
