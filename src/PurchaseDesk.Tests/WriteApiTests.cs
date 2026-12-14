@@ -30,7 +30,8 @@ public sealed class WriteApiFixture : IAsyncLifetime
         Client = app.GetTestClient();
     }
 
-    public static async Task<WebApplication> StartAsync(string connectionString, string? approvalLimit)
+    public static async Task<WebApplication> StartAsync(string connectionString, string? approvalLimit,
+        string? dynamoDb = null)
     {
         var builder = ReadApi.CreateBuilder([]);
         builder.WebHost.UseTestServer();
@@ -39,6 +40,11 @@ public sealed class WriteApiFixture : IAsyncLifetime
         builder.Configuration[$"ConnectionStrings:{ReadApi.ConnectionStringName}"] = connection.ConnectionString;
         if (approvalLimit is not null)
             builder.Configuration[OrdersWriteEndpoints.ApprovalLimitSetting] = approvalLimit;
+        if (dynamoDb is not null)
+        {
+            builder.Configuration[IdempotentOrders.TableNameSetting] = IdempotencyTests.Table;
+            builder.Configuration[IdempotentOrders.ServiceUrlSetting] = dynamoDb;
+        }
         var built = ReadApi.Build(builder);
         built.MapOrderWrites();
         await built.StartAsync();

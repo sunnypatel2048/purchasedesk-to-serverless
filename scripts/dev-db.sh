@@ -11,16 +11,22 @@
 # removed at the end. The PostgreSQL password is a fixed local one: the port listens on 127.0.0.1 only. The read
 # functions' users get the same local password, so the tests run each function as its own user, as on AWS (where
 # they have no password and sign in with IAM).
+#
+# It also starts DynamoDB Local on 127.0.0.1:58000 (DEV_DYNAMODB_PORT to change) holding an empty idempotency table,
+# for order creation's idempotency keys. It keeps nothing on disk and accepts any credentials.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERIFY="$ROOT/scripts/verify.sh"
 POSTGRES=purchasedesk-dev-postgres
+DYNAMODB=purchasedesk-dev-dynamodb
 PORT="${DEV_DB_PORT:-55432}"
+DYNAMODB_PORT="${DEV_DYNAMODB_PORT:-58000}"
+IDEMPOTENCY_TABLE=purchasedesk-idempotency
 PASSWORD=purchasedesk-dev
 
 if [[ "${1:-}" == "--down" ]]; then
-  docker rm -f "$POSTGRES" >/dev/null 2>&1 || true
-  echo "Removed $POSTGRES"
+  docker rm -f "$POSTGRES" "$DYNAMODB" >/dev/null 2>&1 || true
+  echo "Removed $POSTGRES and $DYNAMODB"
   exit 0
 fi
 
@@ -30,13 +36,16 @@ sqlserver="purchasedesk-dev-sqlserver-$$"
 cleanup() { docker rm -f "$sqlserver" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT
 
-echo "Starting SQL Server 2019 CU32 (for the legacy seed) and PostgreSQL 17 in Docker"
-docker rm -f "$POSTGRES" >/dev/null 2>&1 || true
+echo "Starting SQL Server 2019 CU32 (for the legacy seed), PostgreSQL 17 and DynamoDB Local in Docker"
+docker rm -f "$POSTGRES" "$DYNAMODB" >/dev/null 2>&1 || true
 docker run -d --name "$sqlserver" --platform linux/amd64 -e ACCEPT_EULA=Y -e MSSQL_PID=Developer \
   -e MSSQL_SA_PASSWORD="Pd1-$(openssl rand -hex 16)" -v "$ROOT:/repo:ro" -v "$work:/work:ro" \
   mcr.microsoft.com/mssql/server:2019-CU32-GDR8-ubuntu-20.04 >/dev/null
 docker run -d --name "$POSTGRES" -e POSTGRES_PASSWORD="$PASSWORD" -e POSTGRES_DB=purchasedesk \
   -p "127.0.0.1:$PORT:5432" -v "$ROOT:/repo:ro" -v "$work:/work:ro" postgres:17 >/dev/null
+# -sharedDb: one database whatever the region and access key the caller signs with.
+docker run -d --name "$DYNAMODB" -p "127.0.0.1:$DYNAMODB_PORT:8000" amazon/dynamodb-local:3.3.2 \
+  -jar DynamoDBLocal.jar -inMemory -sharedDb >/dev/null
 
 ss() { # sqlcmd in the SQL Server container; the sa password stays in the container's environment
   docker exec "$sqlserver" bash -c \
@@ -101,11 +110,20 @@ pg -At -F $'\t' -f /work/verify-postgres.sql > "$work/postgres.out"
 # The write tests get their own copy, so the orders they create never change what the read tests count.
 pg -d postgres -c "create database purchasedesk_writes template purchasedesk" >/dev/null
 
+# The idempotency table, keyed as on AWS (infra/modules/serverless): Powertools' default attribute names.
+dynamodb() { AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AWS_REGION=us-east-1 AWS_PAGER="" \
+  aws dynamodb --endpoint-url "http://127.0.0.1:$DYNAMODB_PORT" "$@"; }
+for _ in $(seq 30); do dynamodb list-tables >/dev/null 2>&1 && break; sleep 1; done
+dynamodb create-table --table-name "$IDEMPOTENCY_TABLE" --billing-mode PAY_PER_REQUEST \
+  --attribute-definitions AttributeName=id,AttributeType=S --key-schema AttributeName=id,KeyType=HASH >/dev/null
+echo "    DynamoDB Local: table $IDEMPOTENCY_TABLE"
+
 cat <<EOF
 
 PostgreSQL is running in the container $POSTGRES. Connection string for the functions and the tests:
   Host=127.0.0.1;Port=$PORT;Database=purchasedesk;Username=postgres;Password=$PASSWORD
 The functions' own users (as on AWS, but with this local password): suppliers_read, orders_read, export_read and orders_write.
 The write tests use a copy of the seed, the database purchasedesk_writes.
+DynamoDB Local runs in the container $DYNAMODB on http://127.0.0.1:$DYNAMODB_PORT, with the table $IDEMPOTENCY_TABLE.
 Remove it with: make dev-db-down
 EOF

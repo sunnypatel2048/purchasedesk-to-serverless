@@ -9,6 +9,9 @@ TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
 DEV_DB_PORT ?= 55432
 DEV_DB = Host=127.0.0.1;Port=$(DEV_DB_PORT);Database=purchasedesk;Username=postgres;Password=purchasedesk-dev
 DEV_DB_WRITES = Host=127.0.0.1;Port=$(DEV_DB_PORT);Database=purchasedesk_writes;Username=orders_write;Password=purchasedesk-dev
+# DynamoDB Local beside it, holding the idempotency table.
+DEV_DYNAMODB_PORT ?= 58000
+DEV_DYNAMODB = http://127.0.0.1:$(DEV_DYNAMODB_PORT)
 
 help:  ## list the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -58,15 +61,16 @@ coldstart:  ## cold starts of the new functions: BURST=5 concurrent requests eac
 verify-test:  ## test make verify's checksums against SQL Server 2019 and PostgreSQL 17 in Docker (CI runs it too)
 	scripts/verify-test.sh
 
-dev-db:  ## PostgreSQL 17 in Docker with exactly the legacy seed (copied from SQL Server 2019, checked by checksums); left running
-	DEV_DB_PORT="$(DEV_DB_PORT)" scripts/dev-db.sh
+dev-db:  ## PostgreSQL 17 in Docker with exactly the legacy seed (copied from SQL Server 2019, checked by checksums), and DynamoDB Local; left running
+	DEV_DB_PORT="$(DEV_DB_PORT)" DEV_DYNAMODB_PORT="$(DEV_DYNAMODB_PORT)" scripts/dev-db.sh
 
-dev-db-down:  ## remove the make dev-db container
+dev-db-down:  ## remove the make dev-db containers
 	scripts/dev-db.sh --down
 
 app-test:  ## build the new functions and run their unit and integration tests against make dev-db (CI runs it too)
-	DEV_DB_PORT="$(DEV_DB_PORT)" scripts/dev-db.sh
-	cd src && PURCHASEDESK_TEST_DB="$(DEV_DB)" dotnet test --solution PurchaseDesk.slnx
+	DEV_DB_PORT="$(DEV_DB_PORT)" DEV_DYNAMODB_PORT="$(DEV_DYNAMODB_PORT)" scripts/dev-db.sh
+	cd src && PURCHASEDESK_TEST_DB="$(DEV_DB)" PURCHASEDESK_TEST_DYNAMODB="$(DEV_DYNAMODB)" \
+	  dotnet test --solution PurchaseDesk.slnx
 
 package-app:  ## package the functions for Lambda (zips and manifest in artifacts/app-release), as CI does on merge
 	scripts/package-app.sh
@@ -77,8 +81,9 @@ run-suppliers:  ## the suppliers-read function on http://127.0.0.1:5101, against
 run-orders:  ## the orders-read function on http://127.0.0.1:5102, against make dev-db
 	cd src && ConnectionStrings__PurchaseDesk="$(DEV_DB)" dotnet run --project PurchaseDesk.OrdersRead --urls http://127.0.0.1:5102
 
-run-orders-write:  ## the orders-write function on http://127.0.0.1:5103, against make dev-db's purchasedesk_writes
+run-orders-write:  ## the orders-write function on http://127.0.0.1:5103, against make dev-db's purchasedesk_writes and DynamoDB Local
 	cd src && ConnectionStrings__PurchaseDesk="$(DEV_DB_WRITES)" Orders__ApprovalLimit=25000.00 \
+	  Idempotency__TableName=purchasedesk-idempotency Idempotency__ServiceUrl="$(DEV_DYNAMODB)" \
 	  dotnet run --project PurchaseDesk.OrdersWrite --urls http://127.0.0.1:5103
 
 lint-infra:  ## terraform fmt, tflint, Checkov and packer validate over infra/ (the same checks CI runs)
