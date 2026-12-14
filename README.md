@@ -57,6 +57,7 @@ make parity    # every read golden request through the front door to legacy and 
 make coldstart # cold starts of the new functions, as Lambda reports them
 make shift ROUTE=orders-get PCT=10   # send 10% of clients to new on one read route (ROUTE=reads: all four)
 make rollback  # every route back to legacy, timed until the front door answers from legacy
+make shift-load   # every read route to 10%, 50% and 100% under k6 load: failed requests and latency per side
 make status    # what is running and roughly what it costs (about $0.13 an hour, plus Aurora while awake)
 make down      # about 23 minutes; ends with a leftovers report that must be empty
 ```

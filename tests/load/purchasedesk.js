@@ -6,6 +6,8 @@
 // Environment (set by scripts/load-test.sh):
 //   BASE_URL      https://<id>.cloudfront.net
 //   KEY_FILE      a private file holding "X-Api-Key: <key>" (never an environment variable or command line)
+//   TOKEN_FILE    optional: a private file holding "Authorization: Bearer <token>" for the new side (Phase 7);
+//                 every request carries both credentials, as clients do during the migration
 //   PROFILE       baseline | step | steady
 //   RATE          requests started per second for the steady profile (default 10)
 //   DURATION      how long the steady profile runs (default 5m)
@@ -14,6 +16,10 @@
 // Every response is tagged with its route template and with the side that served it (the X-Served-By header), so
 // results read per route and "legacy vs new". A 503 with Retry-After is the router's write freeze: counted as
 // "frozen", not as a failure.
+//
+// Each request comes from one of CLIENTS client IDs, picked at random. The front door keeps a client on one side
+// (a hash of X-Client-Id against the route's weight), so with many clients the share of requests on new follows the
+// weight; with one ID per virtual user, k6 reuses the same few at low rates and a 10% step might not split.
 import http from 'k6/http';
 import { check } from 'k6';
 import { Counter, Trend } from 'k6/metrics';
@@ -22,6 +28,9 @@ import exec from 'k6/execution';
 const BASE_URL = __ENV.BASE_URL;
 const KEY_LINE = open(__ENV.KEY_FILE).trim();
 const API_KEY = KEY_LINE.substring(KEY_LINE.indexOf(':') + 1).trim();
+const TOKEN_LINE = __ENV.TOKEN_FILE ? open(__ENV.TOKEN_FILE).trim() : '';
+const AUTHORIZATION = TOKEN_LINE.substring(TOKEN_LINE.indexOf(':') + 1).trim();
+const CLIENTS = 100;
 const PROFILE = __ENV.PROFILE || 'baseline';
 const RATE = parseInt(__ENV.RATE || '10', 10);
 const DURATION = __ENV.DURATION || '5m';
@@ -99,6 +108,7 @@ http.setResponseCallback(http.expectedStatuses({ min: 200, max: 299 }, 409, 503)
 
 function headers(clientId, json) {
   const h = { 'X-Api-Key': API_KEY, 'X-Client-Id': clientId };
+  if (AUTHORIZATION) h.Authorization = AUTHORIZATION;
   if (json) h['Content-Type'] = 'application/json';
   return h;
 }
@@ -141,7 +151,7 @@ export function setup() {
 // One action per iteration, in these shares: 35% get order, 25% search, 15% get supplier, 10% list suppliers,
 // 15% write (create, then approve or reject with the Version the create returned).
 export default function (data) {
-  const clientId = `c-${exec.vu.idInTest}`;
+  const clientId = `c-${pick(CLIENTS)}`;
   const roll = Math.random();
   if (roll < 0.35) {
     get(`/api/purchase-orders/${pick(ORDERS)}`, 'GET /api/purchase-orders/:id', clientId);

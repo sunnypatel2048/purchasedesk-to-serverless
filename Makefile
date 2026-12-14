@@ -1,7 +1,7 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
 # Later phases add up, down, status, migrate and the rest.
 
-.PHONY: help up down status load db-migrate db-test verify verify-test lag parity coldstart shift rollback dev-db dev-db-down app-test package-app run-suppliers run-orders lint-infra test-edge leftovers ruleset image secrets
+.PHONY: help up down status load db-migrate db-test verify verify-test lag parity coldstart shift rollback shift-load dev-db dev-db-down app-test package-app run-suppliers run-orders lint-infra test-edge leftovers ruleset image secrets
 
 TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
 
@@ -41,6 +41,9 @@ parity:  ## every read golden request through the front door to legacy and to ne
 
 shift:  ## move read traffic at the front door: ROUTE=suppliers-list|suppliers-get|orders-search|orders-get|reads PCT=0-100 (needs make up)
 	ROUTE="$(ROUTE)" PCT="$(PCT)" scripts/shift.sh
+
+shift-load:  ## move every read route under k6 load: STEPS="10 50 100" (default) or "50 rollback", RATE=10; failures and latency per side (needs make up)
+	STEPS="$(STEPS)" RATE="$(RATE)" scripts/shift-load.sh
 
 rollback:  ## every route back to legacy and the write freeze cleared, timed at the edge (before the write cutover only)
 	scripts/rollback.sh
