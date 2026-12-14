@@ -249,6 +249,32 @@ answers also kept the 100% step waiting for 290 s. The summary still said 0 fail
 In the rerun, Lambda throttled nothing, and at most 2 executions ran at once in each function. The limit of 10 will
 matter when writes move (Phase 8).
 
+## Phase 7.4: the nightly export (2026-12-14)
+
+App release `c5d658d`, deployed from `663bccf`, with every read route at 100% on new. For each day, `make export-check`
+ran the legacy program with `--date` on the server (as SYSTEM, through Systems Manager). It then invoked the export
+function's `live` alias for the same day and compared the SHA-256 of the two files.
+
+| Day | Rows | Bytes | Result |
+|---|---|---|---|
+| 2026-01-14 (golden file) | 24 | 3,518 | Identical to legacy, and to `golden/export` |
+| 2026-05-27 (golden file) | 44 | 6,432 | Identical to legacy, and to `golden/export` |
+| 2001-01-01 (no approvals) | 0 | 145 | Identical: the header alone |
+| 2026-12-14, before any approvals | 0 | 145 | Identical |
+| 2026-12-14, after a k6 run | 55 | 7,252 | Identical. The rows were approved on legacy during the run and copied to Aurora by DMS |
+
+| What | Result | How |
+|---|---|---|
+| The schedule | `cron(30 1 * * ? *)` in UTC, input `{}`, targeting the `live` alias | `make export-check`, from `aws scheduler get-schedule` |
+| Invoked with `{}`, as the schedule does | Exported the previous UTC day (2026-12-13) | `make export-check` |
+| `make export-check`, 4 days | 29 s | Script timer |
+| k6 at 5 requests a second for 2 minutes, reads at 100% | 507 reads on new and 188 writes on legacy (55 of them approvals), 0 failed checks. Legacy p50 / p95 36 / 49 ms, new 59 / 115 ms | `make load PROFILE=steady RATE=5 DURATION=2m` |
+| `make shift ROUTE=reads PCT=100`, then `make rollback` | 93 s and 64 s at the edge | Script timers |
+| `make up` and `make down` | 19m31s and 24m35s; leftovers clean, the export bucket and schedule included | Script timers |
+
+Phase 7 is done: every read route ran at 100% on new with no failed requests (the second 7.2 run above, and this
+run), and the export files match.
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
