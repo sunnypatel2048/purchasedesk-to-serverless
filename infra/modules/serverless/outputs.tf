@@ -9,8 +9,13 @@ output "api_domain" {
 }
 
 output "function_names" {
-  description = "The read functions (behind the API)."
-  value       = [for name, f in aws_lambda_function.this : f.function_name if contains(keys(local.api_functions), name)]
+  description = "The read functions (behind the API): what make coldstart measures."
+  value       = [for name, f in aws_lambda_function.this : f.function_name if local.functions[name].scope == "read"]
+}
+
+output "write_function_name" {
+  description = "The write function."
+  value       = aws_lambda_function.this["orders-write"].function_name
 }
 
 output "export_function_name" {

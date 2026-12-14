@@ -93,6 +93,11 @@ output "app_function_names" {
   value       = try(module.serverless[0].function_names, [])
 }
 
+output "write_function_name" {
+  description = "The orders-write function (empty when the app is off)."
+  value       = try(module.serverless[0].write_function_name, "")
+}
+
 output "export_function_name" {
   description = "The export function (Phase 7.4); empty when the app is off."
   value       = try(module.serverless[0].export_function_name, "")
