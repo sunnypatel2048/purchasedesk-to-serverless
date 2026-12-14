@@ -32,7 +32,7 @@ public class GoldenCatalogTests
     {
         Assert.Equal(38, GoldenCatalog.All.Count); // ADR-0009: 38 API responses
         Assert.Equal(22, GoldenCatalog.Reads.Count());
-        Assert.Equal(15, GoldenCatalog.Writes.Count());
+        Assert.Equal(14, GoldenCatalog.Writes.Count());
         foreach (var name in GoldenCatalog.Differences.Keys)
             Assert.Contains(GoldenCatalog.All, g => g.Name == name);
         Assert.Equal(GoldenCatalog.All.Count,
