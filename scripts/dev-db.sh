@@ -57,7 +57,7 @@ pg -c "create role rds_iam" >/dev/null # predefined on RDS only (migration 0004)
 for migration in "$ROOT"/database/migrations/*.sql; do
   pg -f "/repo/database/migrations/${migration##*/}" >/dev/null
 done
-for role in suppliers_read orders_read; do
+for role in suppliers_read orders_read export_read; do
   pg -c "alter role $role password '$PASSWORD'" >/dev/null
 done
 
@@ -102,6 +102,6 @@ cat <<EOF
 
 PostgreSQL is running in the container $POSTGRES. Connection string for the functions and the tests:
   Host=127.0.0.1;Port=$PORT;Database=purchasedesk;Username=postgres;Password=$PASSWORD
-The functions' own users (as on AWS, but with this local password): suppliers_read and orders_read.
+The functions' own users (as on AWS, but with this local password): suppliers_read, orders_read and export_read.
 Remove it with: make dev-db-down
 EOF

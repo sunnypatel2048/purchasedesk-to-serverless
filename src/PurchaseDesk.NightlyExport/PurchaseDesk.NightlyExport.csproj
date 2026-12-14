@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The export function (Phase 7.4): run by EventBridge Scheduler, writes the day's CSV to S3. Not behind the API. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Amazon.Lambda.Core" />
+    <PackageReference Include="Amazon.Lambda.RuntimeSupport" />
+    <PackageReference Include="Amazon.Lambda.Serialization.SystemTextJson" />
+    <PackageReference Include="AWSSDK.S3" />
+    <ProjectReference Include="../PurchaseDesk.Hosting/PurchaseDesk.Hosting.csproj" />
+  </ItemGroup>
+</Project>
