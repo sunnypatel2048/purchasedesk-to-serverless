@@ -72,7 +72,7 @@ public static class ReadApi
         var app = builder.Build();
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("PurchaseDesk");
 
-        // The legacy error contract (behaviour 14): a rule the request breaks is a 400 with the rule's message;
+        // The legacy error contract (behaviour 14): a rule the request breaks gets its status and the rule's message;
         // anything else is a 500 with Web API's generic message, and the details go to the log only.
         app.Use(async (context, next) =>
         {
@@ -83,10 +83,10 @@ public static class ReadApi
             {
                 await next(context);
             }
-            catch (InvalidRequestException e) when (!context.Response.HasStarted)
+            catch (Exception e) when (!context.Response.HasStarted && RuleStatus(e) is { } rule)
             {
-                context.Response.StatusCode = StatusCodes.Status400BadRequest;
-                await context.Response.WriteAsJsonAsync(new ErrorBody(e.Message));
+                context.Response.StatusCode = rule.Status;
+                await context.Response.WriteAsJsonAsync(new ErrorBody(rule.Message));
             }
             catch (Exception e) when (!context.Response.HasStarted && e is not OperationCanceledException)
             {
@@ -97,6 +97,25 @@ public static class ReadApi
         });
         return app;
     }
+
+    /// <summary>The legacy message for a value longer than its column, from SqlErrorExceptionFilter.</summary>
+    public const string TooLongMessage = "A value is longer than the field allows.";
+
+    /// <summary>
+    /// The status and message legacy's SqlErrorExceptionFilter gave each THROW number (behaviour 14), or null for an
+    /// unexpected error. A value longer than its column is a 400 as legacy's 2628 and 8152 were; the one case legacy
+    /// answered 500, an over-long line Sku, is a documented difference (behaviour 15).
+    /// </summary>
+    public static (int Status, string Message)? RuleStatus(Exception exception) => exception switch
+    {
+        InvalidRequestException e => (StatusCodes.Status400BadRequest, e.Message),
+        NotFoundException e => (StatusCodes.Status404NotFound, e.Message),
+        ConflictException e => (StatusCodes.Status409Conflict, e.Message),
+        ApprovalLimitException e => (StatusCodes.Status422UnprocessableEntity, e.Message),
+        PostgresException { SqlState: PostgresErrorCodes.StringDataRightTruncation } =>
+            (StatusCodes.Status400BadRequest, TooLongMessage),
+        _ => null,
+    };
 
     /// <summary>
     /// The connection pool. Aurora Serverless v2 resumes from a pause in about 15 seconds, which is Npgsql's default

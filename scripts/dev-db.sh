@@ -57,7 +57,7 @@ pg -c "create role rds_iam" >/dev/null # predefined on RDS only (migration 0004)
 for migration in "$ROOT"/database/migrations/*.sql; do
   pg -f "/repo/database/migrations/${migration##*/}" >/dev/null
 done
-for role in suppliers_read orders_read export_read; do
+for role in suppliers_read orders_read export_read orders_write; do
   pg -c "alter role $role password '$PASSWORD'" >/dev/null
 done
 
@@ -98,10 +98,14 @@ ss -d PurchaseDesk -f 65001 -h -1 -W -s '|' -i /work/verify-sqlserver.sql | tr -
 pg -At -F $'\t' -f /work/verify-postgres.sql > "$work/postgres.out"
 "$VERIFY" --compare "$work/sqlserver.out" "$work/postgres.out" | sed 's/^/    /'
 
+# The write tests get their own copy, so the orders they create never change what the read tests count.
+pg -d postgres -c "create database purchasedesk_writes template purchasedesk" >/dev/null
+
 cat <<EOF
 
 PostgreSQL is running in the container $POSTGRES. Connection string for the functions and the tests:
   Host=127.0.0.1;Port=$PORT;Database=purchasedesk;Username=postgres;Password=$PASSWORD
-The functions' own users (as on AWS, but with this local password): suppliers_read, orders_read and export_read.
+The functions' own users (as on AWS, but with this local password): suppliers_read, orders_read, export_read and orders_write.
+The write tests use a copy of the seed, the database purchasedesk_writes.
 Remove it with: make dev-db-down
 EOF

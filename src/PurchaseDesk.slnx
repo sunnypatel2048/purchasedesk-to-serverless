@@ -5,6 +5,7 @@
   <Project Path="PurchaseDesk.ParityCheck/PurchaseDesk.ParityCheck.csproj" />
   <Project Path="PurchaseDesk.SuppliersRead/PurchaseDesk.SuppliersRead.csproj" />
   <Project Path="PurchaseDesk.OrdersRead/PurchaseDesk.OrdersRead.csproj" />
+  <Project Path="PurchaseDesk.OrdersWrite/PurchaseDesk.OrdersWrite.csproj" />
   <Project Path="PurchaseDesk.NightlyExport/PurchaseDesk.NightlyExport.csproj" />
   <Project Path="PurchaseDesk.Tests/PurchaseDesk.Tests.csproj" />
 </Solution>

@@ -7,7 +7,8 @@
 # 2. The schema keeps the legacy rules that matter: case-insensitive supplier codes, the decision check, 8-byte row
 #    versions, explicit id values accepted (DMS copies them), and foreign keys enforced (DMS loads parents first,
 #    ADR-0014). The dms role can change the four tables' rows, the lag probe's heartbeat and its control schema,
-#    and nothing else; Aurora stamps each heartbeat's arrival. Each read function's user can read only its tables.
+#    and nothing else; Aurora stamps each heartbeat's arrival. Each read function's user can read only its tables;
+#    the write function's user can create orders and decide them, and change nothing else.
 # 3. The runner refuses an applied migration that changed, dollar quoting, and a file without a final ';', and a
 #    failing migration leaves nothing behind.
 set -euo pipefail
@@ -93,10 +94,10 @@ as_dms_refused "dms cannot create tables in purchasedesk" "create table purchase
 as_dms_refused "dms cannot change the schema" "alter table purchasedesk.suppliers add column x int"
 as_dms_refused "dms cannot set session_replication_role" "set session_replication_role = replica"
 
-echo "== 2c. The functions' users (IAM sign-in only): read their tables, nothing more"
+echo "== 2c. The functions' users (IAM sign-in only): their tables, nothing more"
 as_role()         { if q "set role $2; $3" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
 as_role_refused() { if q "set role $2; $3" >/dev/null 2>&1; then bad "$1"; else ok "$1"; fi; }
-for role in suppliers_read orders_read export_read; do
+for role in suppliers_read orders_read export_read orders_write; do
   assert "$role signs in with IAM only: rds_iam, no password, not privileged" test "$(q "
     select pg_has_role('$role', 'rds_iam', 'member') and rolpassword is null
            and not (rolsuper or rolcreaterole or rolcreatedb or rolbypassrls)
@@ -115,6 +116,20 @@ as_role         "export_read reads approved orders, their lines and suppliers" e
   "select count(*) from purchasedesk.purchase_orders o join purchasedesk.purchase_order_lines l on l.purchase_order_id = o.id join purchasedesk.suppliers s on s.id = o.supplier_id where o.status = 'Approved'"
 as_role_refused "export_read cannot read the audit log" export_read "select count(*) from purchasedesk.audit_log"
 as_role_refused "export_read cannot change orders" export_read "update purchasedesk.purchase_orders set notes = notes"
+as_role         "orders_write takes an order id, inserts the order, a line and an audit row" orders_write "
+  insert into purchasedesk.purchase_orders (id, order_number, supplier_id, total_amount, created_by, row_version)
+    select nextval('purchasedesk.purchase_orders_id_seq'), 'PO-W1', 500, 1, 'test', '\\x0000000000000002' returning id;
+  insert into purchasedesk.purchase_order_lines (purchase_order_id, line_number, sku, description, quantity, unit_price, line_amount)
+    select id, 1, 'X', 'x', 1, 1, 1 from purchasedesk.purchase_orders where order_number = 'PO-W1';
+  insert into purchasedesk.audit_log (action, purchase_order_id, actor, detail) values ('OrderCreated', null, 'test', 'x')"
+as_role         "orders_write decides an order and sets its row version" orders_write \
+  "update purchasedesk.purchase_orders set status = 'Approved', decided_by = 'test', decided_at = now() at time zone 'utc', row_version = '\\x0000000000000003' where order_number = 'PO-W1'"
+as_role_refused "orders_write cannot change an order's other columns" orders_write "update purchasedesk.purchase_orders set notes = 'x'"
+as_role_refused "orders_write cannot change a total" orders_write "update purchasedesk.purchase_orders set total_amount = 0"
+as_role_refused "orders_write cannot change order lines" orders_write "update purchasedesk.purchase_order_lines set quantity = 2"
+as_role_refused "orders_write cannot delete an order" orders_write "delete from purchasedesk.purchase_orders where order_number = 'PO-W1'"
+as_role_refused "orders_write cannot read the audit log" orders_write "select count(*) from purchasedesk.audit_log"
+as_role_refused "orders_write cannot change suppliers" orders_write "update purchasedesk.suppliers set is_active = true"
 
 echo "== 3. The runner's guards"
 work="$(mktemp -d)"

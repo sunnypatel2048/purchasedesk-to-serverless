@@ -28,7 +28,7 @@ traffic keeps flowing.
 | Folder | Contents |
 |---|---|
 | [`legacy/`](legacy) | The "before" system, frozen: the ASP.NET Web API 2 app, the nightly CSV export, the SQL Server schema, deterministic seed data and seven stored procedures, and their tests |
-| [`src/`](src) | The "after" system: .NET 10 Lambda functions (ASP.NET Core minimal APIs, Npgsql and Dapper) and the `PurchaseDesk.Domain` library that holds what the stored procedures did. So far the two read functions, `suppliers-read` and `orders-read` |
+| [`src/`](src) | The "after" system: .NET 10 Lambda functions (ASP.NET Core minimal APIs, Npgsql and Dapper) and the `PurchaseDesk.Domain` library that holds what the stored procedures did. The read functions `suppliers-read` and `orders-read`, the nightly `export`, and `orders-write` (create, approve and reject; not yet deployed) |
 | [`golden/`](golden) | What the legacy system actually returns, recorded on Windows: 38 API responses and 2 export files. The definition of "equivalent" for the new system ([ADR-0009](docs/adr/0009-golden-files-define-equivalent.md)) |
 | [`docs/assessment.md`](docs/assessment.md) | The migration assessment: current state, risks, strategy per component, target architecture, sequence and rollback |
 | [`docs/sqlserver-to-postgresql.md`](docs/sqlserver-to-postgresql.md) | Column-by-column type map and the behaviour differences between the two engines |
@@ -40,9 +40,10 @@ GitHub's Windows runners against SQL Server 2019 ([`legacy.yml`](.github/workflo
 
 The new functions run on a Mac with no AWS. `make dev-db` starts PostgreSQL 17 in Docker holding exactly the legacy
 seed: SQL Server 2019 loads the legacy scripts, the rows are copied across, and `verify.sh`'s checksums prove the copy.
-`make run-suppliers` and `make run-orders` serve the read routes on ports 5101 and 5102, and `make app-test` runs the
-unit and integration tests ([`app.yml`](.github/workflows/app.yml) runs it on every pull request), each function
-signed in as its own read-only database user. `make package-app` builds the Lambda zips and their manifest; on merge,
+`make run-suppliers` and `make run-orders` serve the read routes on ports 5101 and 5102, and `make run-orders-write`
+the write routes on 5103, against a second copy of the seed so writes never change what the read tests count.
+`make app-test` runs the unit and integration tests ([`app.yml`](.github/workflows/app.yml) runs it on every pull
+request), each function signed in as its own database user. `make package-app` builds the Lambda zips and their manifest; on merge,
 [`app-release.yml`](.github/workflows/app-release.yml) publishes them to the artifact bucket keyed by commit.
 
 ## Running a session
