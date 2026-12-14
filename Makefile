@@ -1,13 +1,14 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
 # Later phases add up, down, status, migrate and the rest.
 
-.PHONY: help up down status load db-migrate db-test verify verify-test lag parity coldstart shift rollback shift-load export-check dev-db dev-db-down app-test package-app run-suppliers run-orders lint-infra test-edge leftovers ruleset image secrets
+.PHONY: help up down status load db-migrate db-test verify verify-test lag parity coldstart shift rollback shift-load export-check dev-db dev-db-down app-test package-app run-suppliers run-orders run-orders-write lint-infra test-edge leftovers ruleset image secrets
 
 TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
 
 # The local PostgreSQL that make dev-db fills with the legacy seed (a fixed local password; 127.0.0.1 only).
 DEV_DB_PORT ?= 55432
 DEV_DB = Host=127.0.0.1;Port=$(DEV_DB_PORT);Database=purchasedesk;Username=postgres;Password=purchasedesk-dev
+DEV_DB_WRITES = Host=127.0.0.1;Port=$(DEV_DB_PORT);Database=purchasedesk_writes;Username=orders_write;Password=purchasedesk-dev
 
 help:  ## list the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -75,6 +76,10 @@ run-suppliers:  ## the suppliers-read function on http://127.0.0.1:5101, against
 
 run-orders:  ## the orders-read function on http://127.0.0.1:5102, against make dev-db
 	cd src && ConnectionStrings__PurchaseDesk="$(DEV_DB)" dotnet run --project PurchaseDesk.OrdersRead --urls http://127.0.0.1:5102
+
+run-orders-write:  ## the orders-write function on http://127.0.0.1:5103, against make dev-db's purchasedesk_writes
+	cd src && ConnectionStrings__PurchaseDesk="$(DEV_DB_WRITES)" Orders__ApprovalLimit=25000.00 \
+	  dotnet run --project PurchaseDesk.OrdersWrite --urls http://127.0.0.1:5103
 
 lint-infra:  ## terraform fmt, tflint, Checkov and packer validate over infra/ (the same checks CI runs)
 	terraform fmt -check -recursive infra
