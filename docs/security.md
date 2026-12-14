@@ -73,7 +73,7 @@ instead. Each later phase adds to this file.
 ## Database
 
 - Aurora sits in the database subnets, which have no route to the internet. Its security group admits the DMS
-  replication instance and the read functions only. Nothing else can connect.
+  replication instance and the functions only. Nothing else can connect.
 - No database password in code, configuration or Terraform state: RDS creates the master password in Secrets
   Manager and rotates it. Storage is encrypted with the AWS managed key.
 - The functions sign in with IAM database authentication ([ADR-0015](adr/0015-function-identity-iam-database-and-cognito.md)):
@@ -86,6 +86,18 @@ instead. Each later phase adds to this file.
 - Accepted: no deletion protection or final snapshot (the cluster is recreated each session from a copy of the
   legacy data), one day of backups, no log exports, Performance Insights or enhanced monitoring, the AWS managed key.
   Production would keep logs, backups and a customer managed key, and turn deletion protection on.
+
+## The nightly export
+
+- The bucket is private (every public access setting blocked, no ACLs), refuses requests without TLS, encrypts with
+  SSE-S3, and keeps an overwritten file for 30 days. It is part of the platform layer, so `make down` deletes it
+  and every export in it.
+- The export function's role may only `PutObject` under `approved-orders/` in that bucket: no reads, no deletes.
+  It signs in to Aurora as `export_read` (migration 0005), which can only read orders, their lines and suppliers.
+- The functions' security group allows out 443 to S3's prefix list, for the gateway endpoint; the read functions'
+  roles have no S3 permission, so it gives them nothing to use.
+- EventBridge Scheduler's role may invoke the export's `live` alias and nothing else. Its trust policy accepts only
+  this account's schedules (`aws:SourceAccount`).
 
 ## Replication (AWS DMS)
 
