@@ -205,6 +205,9 @@ echo "1. The cutover runs its steps in order"
 fresh; run
 expect "it passes" test "$status" == 0
 expect "  ...and prints the freeze window" has "RESULT cutover freeze_s="
+expect "  ...and the freeze, deny and switch times" grep -Eq \
+  'cutover-freeze epoch=[0-9]+ .*cutover-legacy-writes .*from_epoch=[0-9]+ epoch=[0-9]+ .*cutover-switch .*epoch=[0-9]+' \
+  <<<"$(tr '\n' ' ' <<<"$output")"
 expect "frozen, denied, weights, drained, DMS stopped, reset, unfrozen, then the test order" in_order \
   "kvs writes-frozen=true" "legacy freeze" "kvs weight:POST:/api/purchase-orders=100" "heartbeat" "dms stop" \
   "sequences reset" "kvs writes-frozen=false" "order created"
