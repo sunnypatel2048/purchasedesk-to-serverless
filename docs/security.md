@@ -153,9 +153,14 @@ instead. Each later phase adds to this file.
   and stores only its ID; scripts read the secret into a private file to fetch a token, and neither appears on a
   command line or in logs ([ADR-0015](adr/0015-function-identity-iam-database-and-cognito.md)).
 - **The functions** run in the private subnets with no route to the internet. Their security group admits nothing
-  and allows out only PostgreSQL 5432 to Aurora. Each has its own role: network interfaces, its own log group, and
-  `rds-db:connect` for its own database user only. Their environment holds the database host and user name, never a
-  password.
+  and allows out only PostgreSQL 5432 to Aurora, and 443 to the S3 and DynamoDB prefix lists for the gateway
+  endpoints. Each has its own role: network interfaces, its own log group, and `rds-db:connect` for its own database
+  user only. Their environment holds the database host and user name, never a password.
+- **Idempotency keys** (order creation): only `orders-write`'s role may use the DynamoDB table, and only to get, put,
+  update and delete items. An item holds a hash of the caller's client ID and key, a hash of the request, and the new
+  order's id, never the request itself; DynamoDB's TTL deletes it after 24 hours. Keys are scoped to the caller's
+  Cognito client, so one caller cannot replay another's orders. The table is encrypted with the AWS owned key, has
+  no point-in-time recovery, and goes with `make down`.
 - **The API** throttles at 200 requests a second (burst 100), a cost cap above any planned load test. Access logs
   (route, status, latency, client ID, never the token) and function logs are kept 7 days.
 - **SnapStart** (off unless `app_snapstart` is set): a snapshot holds the function's memory after start-up, so
