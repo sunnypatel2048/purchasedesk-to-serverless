@@ -1,7 +1,7 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
 # Later phases add up, down, status, migrate and the rest.
 
-.PHONY: help up down status load db-migrate db-test verify verify-test lag parity coldstart shift rollback shift-load export-check dev-db dev-db-down app-test package-app run-suppliers run-orders run-orders-write lint-infra test-edge leftovers ruleset image secrets
+.PHONY: help up down status load db-migrate db-test verify verify-test lag parity coldstart shift rollback cutover cutover-test shift-load export-check dev-db dev-db-down app-test package-app run-suppliers run-orders run-orders-write lint-infra test-edge leftovers ruleset image secrets
 
 TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
 
@@ -52,11 +52,17 @@ shift-load:  ## move every read route under k6 load: STEPS="10 50 100" (default)
 export-check:  ## the export function's file against the legacy program's, byte for byte: DAYS="2026-01-14 ..." (default: golden days, an empty day, today); and the schedule (needs make up)
 	DAYS="$(DAYS)" scripts/export-check.sh
 
+cutover:  ## the write cutover: freeze writes, drain and verify, stop DMS, reset sequences, writes to new, one test order; reads must be at 100 first (needs make up)
+	scripts/cutover.sh
+
 rollback:  ## every route back to legacy and the write freeze cleared, timed at the edge (before the write cutover only)
 	scripts/rollback.sh
 
 coldstart:  ## cold starts of the new functions: BURST=5 concurrent requests each, Lambda's init or restore time (needs make up)
 	BURST="$(BURST)" scripts/coldstart.sh
+
+cutover-test:  ## test make cutover's steps, refusals and undo against fake AWS commands, in seconds (CI runs it too)
+	scripts/cutover-test.sh
 
 verify-test:  ## test make verify's checksums against SQL Server 2019 and PostgreSQL 17 in Docker (CI runs it too)
 	scripts/verify-test.sh
