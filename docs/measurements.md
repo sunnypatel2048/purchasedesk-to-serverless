@@ -275,13 +275,30 @@ function's `live` alias for the same day and compared the SHA-256 of the two fil
 Phase 7 is done: every read route ran at 100% on new with no failed requests (the second 7.2 run above, and this
 run), and the export files match.
 
+## Phases 8.1 to 8.3: the write function, idempotency keys and write parity (2026-12-14)
+
+Local, against `make dev-db`; nothing here ran on AWS yet.
+
+| What | Result | How |
+|---|---|---|
+| Write parity, response by response | 14 of 14 write golden files equivalent. `write-12` (over-long Sku) is reported as a known difference, not compared | `WriteParityTests`: the recorded scenario replayed in order against a fresh copy of the seed (first new order 2001), each legacy `Version` mapped to the version it stood for, each response compared under ADR-0009's rules |
+| Write parity, rows | Orders 2001 to 2004 read back through `orders-read` equal their last golden response (2001 approved, 2002 rejected, 2003 and 2004 as created); exactly 4 orders and their lines added; 6 audit rows, as the legacy procedures write them (`Created PO-002001 for 6.75`, `Approved PO-002001`, `Created PO-002002 for 30000.00`, `Rejected PO-002002`, and the two double-submitted orders) | The same replay, then SQL and `orders-read` |
+| Parity catching a change | An approval limit of 1.00 fails `write-02`, `-03` and `-04` | Deliberate breakage, then restored |
+| Concurrent decisions | 4 approvals sent at once with one version: exactly 1 succeeds, 3 answer 409 stale, 1 audit row | `WriteCommandsTests` (`select ... for update`) |
+| Idempotency keys | The same key twice: one order, the same id. A different body under the key: 422. 5 requests at once with one key: one order. Two clients, one key: two orders | `IdempotencyTests` against DynamoDB Local 3.3.2 |
+| `make app-test` | 32 s on a Mac from scratch (SQL Server copy, DynamoDB Local, build, 163 tests); 163 passed, none skipped | Script timer |
+| `orders-write.zip` | 2.43 MB with Powertools and the DynamoDB SDK (2.06 MB before 8.2); no vulnerable packages | `make package-app` |
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
 |---|---|---|---|
-| Phase 1.6 | Order line Sku longer than 40 characters | 500 "An error has occurred." (SQL Server 2629 on CU32; deadlock 1205 on RTM) | 400 (planned) |
+| Phase 1.6 | Order line Sku longer than 40 characters | 500 "An error has occurred." (SQL Server 2629 on CU32; deadlock 1205 on RTM) | 400 "A value is longer than the field allows." (Phase 8.1); write parity reports `write-12` as this known difference |
 | Phase 4.3 | `Location` header of a create, through the front door | `http://ip-10-60-0-38.ec2.internal/api/purchase-orders/2001`: the server's private name, because CloudFront does not forward `Host` (ADR-0004) | A usable URL (planned); parity compares the path only |
 | Phase 6.1 | Search text containing `[...]` (`q=[a-c]`) | A `LIKE` character class: matches `a`, `b` or `c` | Plain text, as PostgreSQL's `ILIKE` has no character classes; `%` and `_` still match as before (behaviour map, row 3) |
+| Phase 8.1 | A create or decision whose body cannot be read as the request | 400 `{"Message":"The request is invalid.","ModelState":{...}}` with Web API's details | 400 `{"Message":"The request is invalid."}`, without the details |
+| Phase 8.2 | The same order submitted twice | Two orders (`write-14`, `write-15`) | The same without a key; with an `Idempotency-Key`, one order and the same answer (behaviour 17) |
+| Phase 8.3 | Over-long Sku and order numbers | The refusal takes no number: the next order is the next id | The refusal uses up one sequence value, so the next order skips a number (behaviour 15); write parity leaves `write-12` out of its replay so the recorded ids match |
 | Phase 6.2 | A request with no `X-Api-Key` (`suppliers-no-api-key`) | 401 `{"Message":"A valid X-Api-Key header is required."}` from the application | Rejected by API Gateway with Cognito before any function runs: 401 with API Gateway's own body when the token is missing (confirmed on the deployed pair, Phase 6.4); the functions never see it |
 
 ## List prices checked (not measurements)

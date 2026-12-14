@@ -4,7 +4,8 @@ namespace PurchaseDesk.Tests;
 
 /// <summary>
 /// Which golden file is checked where (ADR-0009). Every file in golden/api is in exactly one group, so none can be
-/// skipped silently: a new golden file fails GoldenCatalogTests until it is placed.
+/// skipped silently: a new golden file fails GoldenCatalogTests until it is placed. Reads are compared here, writes in
+/// WriteParityTests, and the listed differences are reported, not compared.
 /// </summary>
 public static class GoldenCatalog
 {
@@ -32,22 +33,13 @@ public class GoldenCatalogTests
     {
         Assert.Equal(38, GoldenCatalog.All.Count); // ADR-0009: 38 API responses
         Assert.Equal(22, GoldenCatalog.Reads.Count());
-        Assert.Equal(15, GoldenCatalog.Writes.Count());
+        Assert.Equal(14, GoldenCatalog.Writes.Count());
         foreach (var name in GoldenCatalog.Differences.Keys)
             Assert.Contains(GoldenCatalog.All, g => g.Name == name);
         Assert.Equal(GoldenCatalog.All.Count,
             GoldenCatalog.Reads.Count() + GoldenCatalog.Writes.Count() + GoldenCatalog.Differences.Count);
     }
 
-    public static TheoryData<string> WriteNames => GoldenCatalog.Names(GoldenCatalog.Writes);
-
-    [Theory]
-    [MemberData(nameof(WriteNames))]
-    public void Write_waits_for_orders_write(string name)
-    {
-        Assert.NotNull(GoldenCatalog.Get(name));
-        Assert.Skip("compared once orders-write exists (Phase 8)");
-    }
 }
 
 /// <summary>
