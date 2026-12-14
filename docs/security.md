@@ -78,7 +78,9 @@ instead. Each later phase adds to this file.
   Manager and rotates it. Storage is encrypted with the AWS managed key.
 - The functions sign in with IAM database authentication ([ADR-0015](adr/0015-function-identity-iam-database-and-cognito.md)):
   each has its own database user with no password (`rds_iam`) and only `SELECT` on the tables its queries use, and
-  each function's role may request a token for its own user alone. `make db-test` checks the grants, and
+  each function's role may request a token for its own user alone. The write function's user, `orders_write`
+  (migration 0006), can also insert orders, their lines and audit rows, and change only an order's decision and its
+  row version: it cannot delete anything or rewrite an order's lines, total or supplier. `make db-test` checks the grants, and
   `make app-test` runs each function as its own user.
 - Schema migrations use the RDS Data API ([ADR-0013](adr/0013-schema-migrations-through-the-data-api.md)): IAM-signed
   calls plus the master secret, so only someone who can read that secret can change the schema. CI's plan role is

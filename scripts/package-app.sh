@@ -4,8 +4,8 @@
 #
 #   scripts/package-app.sh [--commit SHA] [--out DIR]     (make package-app; CI runs it in app-release.yml)
 #
-# Writes suppliers-read.zip, orders-read.zip, export.zip and manifest.json to DIR (default artifacts/app-release). Uploading is
-# not done here: app-release.yml publishes to releases/app/<commit>/ on merges to main.
+# Writes suppliers-read.zip, orders-read.zip, orders-write.zip, export.zip and manifest.json to DIR (default
+# artifacts/app-release). Uploading is not done here: app-release.yml publishes to releases/app/<commit>/ on merges to main.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 commit="$(git -C "$ROOT" rev-parse HEAD)"
@@ -20,7 +20,8 @@ done
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "--commit must be a full 40-character SHA" >&2; exit 2; }
 
 # function name (as deployed) and its project
-functions=("suppliers-read:PurchaseDesk.SuppliersRead" "orders-read:PurchaseDesk.OrdersRead" "export:PurchaseDesk.NightlyExport")
+functions=("suppliers-read:PurchaseDesk.SuppliersRead" "orders-read:PurchaseDesk.OrdersRead"
+           "orders-write:PurchaseDesk.OrdersWrite" "export:PurchaseDesk.NightlyExport")
 
 rm -rf "$out"
 mkdir -p "$out"
