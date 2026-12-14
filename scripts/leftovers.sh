@@ -101,6 +101,7 @@ still_exists() {
     dms:rep)                 out="$(aws dms describe-replication-instances --region "$REGION" --filters Name=replication-instance-arn,Values="$arn" 2>&1)" ;;
     dms:endpoint)            out="$(aws dms describe-endpoints --region "$REGION" --filters Name=endpoint-arn,Values="$arn" 2>&1)" ;;
     dms:task)                out="$(aws dms describe-replication-tasks --region "$REGION" --filters Name=replication-task-arn,Values="$arn" 2>&1)" ;;
+    dynamodb:table)          out="$(aws dynamodb describe-table --region "$REGION" --table-name "$id" 2>&1)" ;;
     dms:subgrp)              out="$(aws dms describe-replication-subnet-groups --region "$REGION" --filters Name=replication-subnet-group-id,Values="$id" 2>&1)" ;;
     logs:log-group)
       out="$(aws logs describe-log-groups --region "$REGION" --log-group-name-prefix "${id%:\*}" \
