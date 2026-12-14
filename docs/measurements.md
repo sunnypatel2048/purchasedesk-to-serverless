@@ -289,6 +289,56 @@ Local, against `make dev-db`; nothing here ran on AWS yet.
 | `make app-test` | 32 s on a Mac from scratch (SQL Server copy, DynamoDB Local, build, 163 tests); 163 passed, none skipped | Script timer |
 | `orders-write.zip` | 2.43 MB with Powertools and the DynamoDB SDK (2.06 MB before 8.2); no vulnerable packages | `make package-app` |
 
+## Phase 8.5: the write cutover under load (2026-12-14)
+
+`make cutover-load`, twice, each from a fresh `make up`, with every read route at 100% first. App release `49bbe33`,
+deployed from `fb5084f`. k6 ran from a Mac through the front door at 10 requests a second for 10 minutes (the 7.2
+mix: 85% reads, 15% writes), and `make cutover` started 2 minutes in. Each order k6 created carried the run's tag in
+`Notes`. After the run, every create that k6 was answered 201 for was looked up in Aurora by that tag.
+
+| What | Run 1 | Run 2 | How |
+|---|---|---|---|
+| Freeze: from `writes-frozen=true` to the test order created on new | **178 s** | **164 s** | `make cutover` (target under 180 s) |
+| Writes refused, as k6 saw them | 174 s | 165 s | First to last 503 |
+| Writes unavailable, as k6 saw them | 175 s | 161 s | First refusal to the first 201 from new after the switch |
+| Requests | 6,611, 0 failed checks | 6,607, 0 failed checks | k6 |
+| Writes | 1,490 | 1,451 | k6's write log |
+| ...on legacy before the deny | 394 | 436 | |
+| ...refused by the front door (503) | 233 | 203 | |
+| ...refused by legacy (500, after the deny, at an edge not yet frozen) | 39 | 36 | All inside their window |
+| ...on new after the switch | 824 | 776 | |
+| Orders acknowledged (201) and in Aurora | 609 and 609 | 606 and 606 | The tag in `Notes` |
+| Lost, unacknowledged, duplicated, wrong status | 0, 0, 0, 0 | 0, 0, 0, 0 | Status checked against the last decision k6 was answered 200 for |
+| Legacy p50 / p95 | 29 / 43 ms | 56 / 74 ms | k6, from the Mac |
+| New p50 / p95 | 47 / 93 ms | 72 / 97 ms | k6, from the Mac |
+| `make up`; reads to 100% at the edge | 17m28s; 59 s | 17m35s; 73 s | Script timers |
+| Lambda throttles; most executions at once per function | 0; 2 | 0; 2 | CloudWatch, both runs |
+
+Where each freeze went, in seconds from `writes-frozen=true`:
+
+| Step | Run 1 | Run 2 |
+|---|---|---|
+| Legacy's two write procedures denied | 6 | 7 |
+| The nearest edge answers writes 503 | 47 | 12 |
+| Write weights at 100 (still frozen) | 48 | 13 |
+| Drained: a heartbeat from SQL Server reached Aurora | 56 | 20 |
+| `make verify` passed | 74 | 102 |
+| DMS stopped | 92 | 125 |
+| Sequences reset | 92 | 126 |
+| The switch: `writes-frozen=false` | 139 | 126 |
+| The test order created on new | 178 | 164 |
+
+The work itself (drain, verify, stop DMS, reset the sequences) took 44 s in run 1 and 113 s in run 2; the difference
+is `make verify`, 18 s and 82 s. The rest is the edge. The freeze took 12 to 47 s to reach the nearest edge. The
+switch waits until the write weights have had 90 s to spread, which in run 1 held it back 47 s after the work was
+done. Lifting the freeze took 38 to 39 s to reach the nearest edge. Run 1 met the target by 2 s.
+
+| What | Result | How |
+|---|---|---|
+| Idempotency through the front door, after run 1's switch | The same `Idempotency-Key` twice: 201 both times, one order (PO-002611); one new item in the idempotency table, `COMPLETED` | Two POSTs with one key, then a count of the DynamoDB table's items before and after |
+| The slowest request | One order search on new took 29 s in run 1, and still passed its check. No Lambda call took over 2.1 s, so the time was spent between the Mac and API Gateway | k6's maximum, and Lambda's `Duration` maximum per minute |
+| `make down` | 23m34s after run 1, 22m51s after run 2; leftovers clean both times | Script timers |
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
