@@ -61,6 +61,7 @@ make shift ROUTE=orders-get PCT=10   # send 10% of clients to new on one read ro
 make rollback  # every route back to legacy, timed until the front door answers from legacy
 make cutover   # the write cutover, once every read route is at 100: freeze, drain, verify, writes to new
 make cutover-load # the same under k6 load: failed requests, the freeze as k6 saw it, every order counted
+make cutover-load ABORT=1 # the abort rehearsal: undone just before the switch, every order counted on SQL Server
 make shift-load   # every read route to 10%, 50% and 100% under k6 load: failed requests and latency per side
 make export-check # the nightly export from S3 against the legacy program's CSV, byte for byte, day by day
 make status    # what is running and roughly what it costs (about $0.13 an hour, plus Aurora while awake)
@@ -90,7 +91,10 @@ writes 503 and the legacy app is denied its two writing procedures on SQL Server
 write weights have reached every edge server. It sends one test order and prints the freeze window. A failure before
 the switch is undone; after it there is no way back to legacy. `make cutover-load` runs it two minutes into a
 10-minute k6 run: no read may fail, a write may be refused only inside the cutover's own freeze, and Aurora must then
-hold exactly the orders k6 was answered for. `make cutover-test` runs the cutover's steps, refusals and undo against
+hold exactly the orders k6 was answered for. With `ABORT=1` the cutover runs up to the moment before the switch (DMS
+stopped, sequences reset) and is then undone, under the same load: no write may reach new, SQL Server must hold
+exactly the orders k6 was answered for, and afterwards everything is as before the cutover, with Aurora equal to SQL
+Server again. `make cutover-test` runs the cutover's steps, refusals and undo against
 fake AWS commands, and checks that analysis on fixture files, in seconds.
 
 ## License
