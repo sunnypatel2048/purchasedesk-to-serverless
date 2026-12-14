@@ -79,11 +79,13 @@ wait "$k6_pid" || k6_status=$?
 file="$ROOT/logs/$summary"
 [[ -s "$file" ]] || fail "k6 wrote no summary (exit code $k6_status); see logs/load-steady-*.log."
 
-# http_req_failed is a rate: its passes are the failed requests. Latency trends are in milliseconds.
+# A failed request is a failed check: not 2xx, not a 409, and not the write freeze's 503 with Retry-After. k6's
+# http_req_failed counts every 503 as expected (for the freeze), so a throttled Lambda's 503 would not show there.
+# Here $f.passes are the failed requests. Latency trends are in milliseconds.
 jq -r --arg steps "${steps// /,}" --argjson failed_steps "$failed_steps" '
   def ms: if . == null then "none" else round | tostring end;
   .metrics as $m
-  | ($m["http_req_failed{phase:measure}"].values // {passes: 0, fails: 0}) as $f
+  | ($m["checks{phase:measure}"].values // {passes: 0, fails: 0} | {passes: .fails, fails: .passes}) as $f
   | ($m["latency_legacy{phase:measure}"].values // {}) as $legacy
   | ($m["latency_new{phase:measure}"].values // {}) as $new
   | ($m.requests_unknown.values.count // 0) as $unknown
