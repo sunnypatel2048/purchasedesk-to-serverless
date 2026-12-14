@@ -20,6 +20,12 @@ public class RuleStatusTests
     }
 
     [Fact]
+    public void A_reused_idempotency_key_is_a_422()
+    {
+        Assert.Equal((422, "reused"), ReadApi.RuleStatus(new KeyReusedException("reused")));
+    }
+
+    [Fact]
     public void A_value_longer_than_its_column_is_a_400_with_legacys_message()
     {
         var tooLong = new PostgresException("value too long for type character varying(40)", "ERROR", "ERROR",

@@ -104,7 +104,8 @@ public static class ReadApi
     /// <summary>
     /// The status and message legacy's SqlErrorExceptionFilter gave each THROW number (behaviour 14), or null for an
     /// unexpected error. A value longer than its column is a 400 as legacy's 2628 and 8152 were; the one case legacy
-    /// answered 500, an over-long line Sku, is a documented difference (behaviour 15).
+    /// answered 500, an over-long line Sku, is a documented difference (behaviour 15). A reused idempotency key, which
+    /// legacy did not have, is a 422 (behaviour 17).
     /// </summary>
     public static (int Status, string Message)? RuleStatus(Exception exception) => exception switch
     {
@@ -112,6 +113,7 @@ public static class ReadApi
         NotFoundException e => (StatusCodes.Status404NotFound, e.Message),
         ConflictException e => (StatusCodes.Status409Conflict, e.Message),
         ApprovalLimitException e => (StatusCodes.Status422UnprocessableEntity, e.Message),
+        KeyReusedException e => (StatusCodes.Status422UnprocessableEntity, e.Message),
         PostgresException { SqlState: PostgresErrorCodes.StringDataRightTruncation } =>
             (StatusCodes.Status400BadRequest, TooLongMessage),
         _ => null,
