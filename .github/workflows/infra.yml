@@ -53,7 +53,11 @@ jobs:
               - 'database/**'
               - 'scripts/db-*.sh'
               - 'scripts/verify*.sh'
-              - 'legacy/database/0[01]-*.sql'
+              - 'scripts/cutover*.sh'
+              - 'scripts/lib.sh'
+              - 'scripts/sql/**'
+              - 'legacy/database/0[013]-*.sql'
+              - 'legacy/database/procedures/usp_*.sql'
               - '.github/workflows/infra.yml'
 
   static:
@@ -90,8 +94,11 @@ jobs:
       - name: Schema migrations and their runner, against PostgreSQL 17 in Docker (same as make db-test)
         run: make db-test
 
-      - name: Row checksums, SQL Server 2019 against PostgreSQL 17 in Docker (same as make verify-test)
+      - name: Row checksums and the write freeze, SQL Server 2019 and PostgreSQL 17 in Docker (same as make verify-test)
         run: make verify-test
+
+      - name: The write cutover's steps, refusals and undo, against fake AWS commands (same as make cutover-test)
+        run: make cutover-test
 
       - name: Validate every layer (no backend, no AWS)
         run: |
