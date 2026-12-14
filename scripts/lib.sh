@@ -69,8 +69,8 @@ with_api_key() {
 # server through Systems Manager, as SYSTEM (as the boot script does), and writes sqlcmd's output, columns separated
 # by '|' and no headers. Returns 1, with SQL Server's error on stderr, if it did not succeed.
 sqlserver_sql() {
-  local instance=$1 sql=$2 out=$3 script status=0
-  script="$(mktemp)"
+  local instance=$1 sql=$2 out=$3 dir command_id status
+  dir="$(mktemp -d)"
   {
     printf '%s\n' "\$file = Join-Path \$env:TEMP ('purchasedesk-' + [guid]::NewGuid() + '.sql')"
     printf '%s\n' "Set-Content -Path \$file -Encoding UTF8 -Value @'"
@@ -78,23 +78,12 @@ sqlserver_sql() {
     printf '%s\n' "'@"
     printf '%s\n' "sqlcmd -S localhost -E -b -d PurchaseDesk -f 65001 -h -1 -W -s '|' -i \$file"
     printf '%s\n' "\$code = \$LASTEXITCODE; Remove-Item \$file; exit \$code"
-  } > "$script"
-  legacy_powershell "$instance" "$script" "$out" || status=$?
-  rm -f "$script"
-  return "$status"
-}
-
-# legacy_powershell <instance id> <script.ps1> <output file>: runs a PowerShell script on the legacy server through
-# Systems Manager (as SYSTEM) and writes its standard output, without carriage returns, to the output file. Returns
-# 1, with the script's standard error on stderr, if it did not succeed. SSM returns at most 24,000 characters.
-legacy_powershell() {
-  local instance=$1 script=$2 out=$3 parameters command_id status
-  parameters="$(mktemp)"
-  jq -n --rawfile script "$script" '{commands: [$script]}' > "$parameters"
+  } > "$dir/script.ps1"
+  jq -n --rawfile script "$dir/script.ps1" '{commands: [$script]}' > "$dir/parameters.json"
   command_id="$(aws ssm send-command --region "$REGION" --instance-ids "$instance" \
     --document-name AWS-RunPowerShellScript --comment "${0##*/}" \
-    --parameters "file://$parameters" --query Command.CommandId --output text)" || { rm -f "$parameters"; return 1; }
-  rm -f "$parameters"
+    --parameters "file://$dir/parameters.json" --query Command.CommandId --output text)" || { rm -rf "$dir"; return 1; }
+  rm -rf "$dir"
   aws ssm wait command-executed --region "$REGION" --command-id "$command_id" --instance-id "$instance" \
     >/dev/null 2>&1 || true
   status="$(aws ssm get-command-invocation --region "$REGION" --command-id "$command_id" --instance-id "$instance" \

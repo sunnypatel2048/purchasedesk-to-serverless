@@ -58,7 +58,6 @@ make coldstart # cold starts of the new functions, as Lambda reports them
 make shift ROUTE=orders-get PCT=10   # send 10% of clients to new on one read route (ROUTE=reads: all four)
 make rollback  # every route back to legacy, timed until the front door answers from legacy
 make shift-load   # every read route to 10%, 50% and 100% under k6 load: failed requests and latency per side
-make export-check # the nightly export from S3 against the legacy program's CSV, byte for byte, day by day
 make status    # what is running and roughly what it costs (about $0.13 an hour, plus Aurora while awake)
 make down      # about 23 minutes; ends with a leftovers report that must be empty
 ```
@@ -66,9 +65,7 @@ make down      # about 23 minutes; ends with a leftovers report that must be emp
 `make up` also deploys the newest app release as two Lambda functions behind an API Gateway HTTP API, which accepts
 Cognito client credentials tokens ([ADR-0015](docs/adr/0015-function-identity-iam-database-and-cognito.md)), and checks
 each answers with a token and refuses without one. The front door has the API as a second origin, at 0% of traffic.
-API Gateway calls each function's `live` alias. A third function, the nightly export, has no route: EventBridge
-Scheduler invokes it at 01:30 UTC, and it writes yesterday's approved orders to an S3 bucket in the legacy CSV's exact
-bytes (Windows-1252, CRLF, en-US formats). `TF_VAR_app_snapstart=true make up` publishes the functions with
+API Gateway calls each function's `live` alias. `TF_VAR_app_snapstart=true make up` publishes the functions with
 SnapStart snapshots, so `make coldstart` can measure cold starts with and without it.
 
 `make up` also creates Aurora and applies the schema migrations in `database/migrations` through the RDS Data API

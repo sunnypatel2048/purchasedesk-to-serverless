@@ -9,23 +9,8 @@ output "api_domain" {
 }
 
 output "function_names" {
-  description = "The read functions (behind the API)."
-  value       = [for name, f in aws_lambda_function.this : f.function_name if contains(keys(local.api_functions), name)]
-}
-
-output "export_function_name" {
-  description = "The export function."
-  value       = aws_lambda_function.this["export"].function_name
-}
-
-output "export_bucket" {
-  description = "Where the export writes approved-orders/approved-orders-yyyyMMdd.csv."
-  value       = aws_s3_bucket.exports.id
-}
-
-output "export_schedule_name" {
-  description = "The nightly schedule that runs the export."
-  value       = aws_scheduler_schedule.export.name
+  description = "The read functions."
+  value       = [for f in aws_lambda_function.this : f.function_name]
 }
 
 output "security_group_id" {

@@ -11,10 +11,9 @@
 # CloudFront functions and KeyValueStores cannot carry tags, so they (and VPC origins) are also found by name, and so
 # are IAM roles and instance profiles: IAM is global and the tagging API does not list it. Aurora clusters and
 # instances are listed by name too, and so is the master user secret RDS manages for the cluster, and so is
-# everything of DMS's, including the task log group DMS may create on its own, and its alarms. So are the functions,
-# their HTTP API and both kinds of log group, the export bucket and its schedule (schedules take no tags), and the
-# network interfaces Lambda creates for the functions in the VPC: Lambda owns and tags those, not this project, and
-# deletes them up to about 20 minutes after the functions.
+# everything of DMS's, including the task log group DMS may create on its own, and its alarms. So are the read
+# functions, their HTTP API and both kinds of log group, and the network interfaces Lambda creates for the functions
+# in the VPC: Lambda owns and tags those, not this project, and deletes them up to about 20 minutes after the functions.
 #
 # Prints one line per check and a RESULT line; exits non-zero if anything is left or a check itself failed.
 set -euo pipefail
@@ -67,9 +66,6 @@ still_exists() {
   if [[ "$service" == apigateway ]]; then
     type="apis"                                 # e.g. arn:aws:apigateway:us-east-1::/apis/a1b2c3/stages/$default
     id="$(cut -d/ -f3 <<<"$arn")"
-  elif [[ "$service" == s3 ]]; then
-    type="bucket"                               # arn:aws:s3:::<bucket>
-    id="${arn##*:}"
   elif [[ "$service" == rds || "$service" == secretsmanager || "$service" == dms || "$service" == logs \
        || "$service" == lambda ]]; then
     type="$(cut -d: -f6 <<<"$arn")"   # e.g. arn:aws:rds:us-east-1:<account>:cluster:purchasedesk
@@ -92,7 +88,6 @@ still_exists() {
       [[ "$out" =~ ^[Dd]eleted$ ]] && return 1 ;;
     cloudfront:distribution) out="$(aws cloudfront get-distribution --id "$id" 2>&1)" ;;
     lambda:function)         out="$(aws lambda get-function --region "$REGION" --function-name "${id%%:*}" 2>&1)" ;;
-    s3:bucket)               out="$(aws s3api get-bucket-location --bucket "$id" 2>&1)" ;;
     apigateway:apis)         out="$(aws apigatewayv2 get-api --region "$REGION" --api-id "$id" 2>&1)" ;;
     cloudfront:vpcorigin)    out="$(aws cloudfront get-vpc-origin --id "$id" 2>&1)" ;;
     rds:cluster)             out="$(aws rds describe-db-clusters --region "$REGION" --db-cluster-identifier "$id" 2>&1)" ;;
@@ -207,20 +202,10 @@ eventbridge_rules() {
   aws events list-rules --region "$REGION" --name-prefix "$PROJECT-" --query 'Rules[].Name' --output text
 }
 
-# The functions, their HTTP API and their log groups, by name.
+# The read functions, their HTTP API and their log groups, by name.
 lambda_functions() {
   aws lambda list-functions --region "$REGION" \
     --query "Functions[?starts_with(FunctionName, '$PROJECT-')].FunctionName" --output text
-}
-
-# The export bucket by name (the tagging API can list a deleted bucket for a while), and its schedule, which takes no
-# tags.
-export_buckets() {
-  aws s3api list-buckets --prefix "$PROJECT-exports-" --query 'Buckets[].Name' --output text
-}
-
-schedules() {
-  aws scheduler list-schedules --region "$REGION" --name-prefix "$PROJECT-" --query 'Schedules[].Name' --output text
 }
 
 http_apis() {
@@ -272,8 +257,6 @@ check "DMS task log groups (by name)" dms_log_groups
 check "CloudWatch alarms (by name)" cloudwatch_alarms
 check "EventBridge rules (by name)" eventbridge_rules
 check "Lambda functions (by name)" lambda_functions
-check "export buckets (by name)" export_buckets
-check "EventBridge Scheduler schedules (by name)" schedules
 check "Lambda network interfaces (by description)" lambda_network_interfaces
 check "HTTP APIs (by name)" http_apis
 check "function and API log groups (by name)" app_log_groups

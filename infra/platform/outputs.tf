@@ -93,21 +93,6 @@ output "app_function_names" {
   value       = try(module.serverless[0].function_names, [])
 }
 
-output "export_function_name" {
-  description = "The export function (Phase 7.4); empty when the app is off."
-  value       = try(module.serverless[0].export_function_name, "")
-}
-
-output "export_bucket" {
-  description = "The export bucket; empty when the app is off."
-  value       = try(module.serverless[0].export_bucket, "")
-}
-
-output "export_schedule_name" {
-  description = "The nightly export schedule; empty when the app is off."
-  value       = try(module.serverless[0].export_schedule_name, "")
-}
-
 output "dms_task_arn" {
   description = "The DMS full-load-and-CDC task (created stopped; scripts/dms.sh starts it)."
   value       = try(module.dms[0].task_arn, null)
