@@ -84,6 +84,24 @@ sqlserver_sql() {
   return "$status"
 }
 
+# legacy_writes <instance id> <freeze|thaw|state>: stops or restores the legacy app's writes (scripts/sql/
+# legacy-writes.sql, the write cutover) and prints the state that follows: frozen, open or partial. Returns 1, with
+# SQL Server's error on stderr, if it did not succeed.
+LEGACY_APP_USER='IIS APPPOOL\PurchaseDesk'
+legacy_writes() {
+  local instance=$1 action=$2 sql out status=0
+  sql="$(mktemp)"
+  out="$(mktemp)"
+  {
+    printf ':setvar Action "%s"\n:setvar AppLogin "%s"\n' "$action" "$LEGACY_APP_USER"
+    cat "$ROOT/scripts/sql/legacy-writes.sql"
+  } > "$sql"
+  sqlserver_sql "$instance" "$sql" "$out" || status=$?
+  (( status == 0 )) && sed -n 's/^legacy-writes|//p' "$out"
+  rm -f "$sql" "$out"
+  return "$status"
+}
+
 # legacy_powershell <instance id> <script.ps1> <output file>: runs a PowerShell script on the legacy server through
 # Systems Manager (as SYSTEM) and writes its standard output, without carriage returns, to the output file. Returns
 # 1, with the script's standard error on stderr, if it did not succeed. SSM returns at most 24,000 characters.

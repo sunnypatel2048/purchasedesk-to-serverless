@@ -99,7 +99,7 @@ During the migration both systems run side by side behind one CloudFront distrib
 | 2. Replicate | DMS loads Aurora and keeps it in sync | Stop the task; legacy untouched |
 | 3. Prove parity | New read routes compared with the golden files and with live legacy | Nothing has moved |
 | 4. Shift reads | Each read route at 10%, 50%, 100% | Weight back to 0; about 90 seconds to apply everywhere (measured) |
-| 5. Cut over writes | Freeze (edge flag and SQL Server read-only), drain, verify, switch, unfreeze | Before the switch: unfreeze. After it: fix forward |
+| 5. Cut over writes | Freeze (edge flag, and the legacy app denied its two writing procedures), drain, verify, switch, unfreeze (`make cutover`) | Before the switch: the cutover undoes itself, or `make rollback`. After it: fix forward |
 | 6. Decommission | Remove the Windows server, DMS and the legacy origin | Rebuild from the image; data would need restoring |
 
 The honest limit: after the write switch there is no automatic way back, because Aurora then holds writes SQL
@@ -112,7 +112,7 @@ Server does not. A production migration would run reverse replication for a bake
 | Golden-file parity on every read route | 100% after documented normalisations |
 | Failed requests while reads shift | 0 |
 | Rollback from 50% to 0% | Under 90 seconds |
-| Write freeze | Set in Phase 8; about 2 minutes expected |
+| Write freeze | Under 3 minutes, from the freeze to the first write answered by new (set in Phase 8.4) |
 | Data at cutover | Row counts and per-table checksums match; DMS validation clean |
 | Cost | Recorded for a legacy-only hour and a serverless-only hour |
 

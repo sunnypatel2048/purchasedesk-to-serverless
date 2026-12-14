@@ -56,7 +56,8 @@ instead. Each later phase adds to this file.
   deny stops the AWS-managed `AmazonSSMManagedInstanceCore` policy reading any other parameter, including another
   project's secrets.
 - SQL logins for the IIS app pool and the export task (Network Service) have EXECUTE on the procedures only; neither
-  is a sysadmin.
+  is a sysadmin. The write cutover denies the app pool EXECUTE on the two procedures that write
+  (`scripts/sql/legacy-writes.sql`), and only a rollback before the switch restores it.
 - For AWS DMS (Phase 5.2), SQL Server also accepts SQL logins (mixed authentication), and listens on 1433, which the
   security group opens to the DMS replication instance only (Phase 5.3). The `dms` login's password is a random SecureString from
   `make secrets`, set on the login at boot.

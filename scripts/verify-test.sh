@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Test scripts/verify.sh without AWS: SQL Server 2019 CU32 and PostgreSQL 17 in Docker, the legacy schema on one and
-# our migrations on the other, the same rows in both, then nothing left behind.
+# Test scripts/verify.sh, and the write cutover's freeze on SQL Server, without AWS: SQL Server 2019 CU32 and
+# PostgreSQL 17 in Docker, the legacy schema on one and our migrations on the other, the same rows in both, then
+# nothing left behind.
 #
 #   make verify-test    (CI runs it on every pull request that touches the database, the scripts or the legacy schema)
 #
@@ -9,6 +10,8 @@
 # 2. One changed value, a missing row, NULL instead of '' and one millisecond are each caught, in the right table and
 #    the right block of ids, and nothing else is reported.
 # 3. The column spec covers every column of both schemas, so a column added later cannot go unchecked.
+# 4. scripts/sql/legacy-writes.sql (make cutover): frozen, the app's user cannot run the two procedures that write
+#    but can still read; thawed, it can write again. Freezing twice and thawing twice are harmless.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERIFY="$ROOT/scripts/verify.sh"
@@ -165,6 +168,49 @@ while read -r table legacy columns; do
   if [[ "$want_target" == "$have_target" ]]; then ok "purchasedesk.$table: every column"
   else bad "purchasedesk.$table: spec [$want_target] schema [$have_target]"; fi
 done < <("$VERIFY" --spec)
+
+echo "4. The write freeze on SQL Server"
+for script in 03-types.sql procedures/usp_ListSuppliers.sql procedures/usp_CreatePurchaseOrder.sql \
+              procedures/usp_SetPurchaseOrderStatus.sql; do
+  ss -i "/repo/legacy/database/$script" >/dev/null
+done
+# A stand-in for the app pool's user, with the same permission: EXECUTE on the schema.
+ss -d PurchaseDesk -Q "CREATE USER app WITHOUT LOGIN; GRANT EXECUTE ON SCHEMA::dbo TO app;" >/dev/null
+writes() { # writes <action>: runs legacy-writes.sql and prints its state line
+  ss -d PurchaseDesk -h -1 -W -v Action="$1" AppLogin=app -i /repo/scripts/sql/legacy-writes.sql | tr -d '\r' | sed '/^$/d'
+}
+# As the app: the error number each call ends with (0 for the read that worked). Neither write can succeed: 50001 is
+# "no lines", 50002 "no such order", 229 "permission denied", so nothing is written either way. A procedure that
+# throws under XACT_ABORT leaves its transaction doomed, so each CATCH rolls it back.
+as_app() {
+  ss -d PurchaseDesk -h -1 -W -Q "SET NOCOUNT ON; EXECUTE AS USER = 'app';
+    DECLARE @lines dbo.PurchaseOrderLineInput, @create int = 0, @decide int = 0, @read int = 0;
+    BEGIN TRY EXEC dbo.usp_CreatePurchaseOrder @SupplierId = 1, @CreatedBy = N'app', @Lines = @lines; END TRY
+    BEGIN CATCH SET @create = ERROR_NUMBER(); IF XACT_STATE() <> 0 ROLLBACK; END CATCH;
+    BEGIN TRY EXEC dbo.usp_SetPurchaseOrderStatus @Id = 999999, @NewStatus = 'Approved', @DecidedBy = N'app',
+      @ApprovalLimit = 1, @RowVer = 0x0000000000000001; END TRY
+    BEGIN CATCH SET @decide = ERROR_NUMBER(); IF XACT_STATE() <> 0 ROLLBACK; END CATCH;
+    BEGIN TRY DECLARE @s TABLE (Id int, Code varchar(20), Name nvarchar(200), Email varchar(254), IsActive bit);
+      INSERT @s EXEC dbo.usp_ListSuppliers; END TRY
+    BEGIN CATCH SET @read = ERROR_NUMBER(); IF XACT_STATE() <> 0 ROLLBACK; END CATCH;
+    REVERT;
+    SELECT CONCAT('create=', @create, ' decide=', @decide, ' read=', @read);" | tr -d '\r' | sed '/^$/d'
+}
+check_writes() { # check_writes <what> <expected state> <expected calls> <action>
+  local state calls
+  state="$(writes "$4")"
+  calls="$(as_app)"
+  if [[ "$state" == "legacy-writes|$2" && "$calls" == "$3" ]]; then ok "$1"
+  else bad "$1: state [$state] calls [$calls], expected [legacy-writes|$2] [$3]"; fi
+}
+check_writes "before: open, and the procedures run" open "create=50001 decide=50002 read=0" state
+check_writes "frozen: both writes denied, reads still run" frozen "create=229 decide=229 read=0" freeze
+check_writes "frozen again: no change" frozen "create=229 decide=229 read=0" freeze
+check_writes "thawed: the procedures run again" open "create=50001 decide=50002 read=0" thaw
+check_writes "thawed again: no change" open "create=50001 decide=50002 read=0" thaw
+if ss -d PurchaseDesk -v Action=freeze AppLogin=nobody -i /repo/scripts/sql/legacy-writes.sql >/dev/null 2>&1; then
+  bad "a user that does not exist is refused"
+else ok "a user that does not exist is refused"; fi
 
 echo
 if (( failures )); then echo "RESULT verify-test failures=$failures status=FAIL"; exit 1; fi

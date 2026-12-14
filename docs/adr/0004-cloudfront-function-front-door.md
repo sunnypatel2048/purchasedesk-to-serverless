@@ -29,6 +29,10 @@ reversible. There is no custom domain, and nothing should bill by the hour when 
   `Retry-After` while reads keep flowing: the switch for the single write cutover (ADR-0001). The flag reaches edge
   servers over about a minute (Phase 4.3: first 503 after 41 s, then 3 of 20 writes still reached legacy), so the
   cutover waits for a long run of consecutive 503s, not for the flag to be set, before moving writes.
+  (Phase 8.4: `make cutover` does not rely on the flag alone. Right after setting it, it denies the legacy app its two
+  writing procedures on SQL Server, so a write that reaches legacy through an edge server without the flag fails
+  instead of landing. It moves the write weights while still frozen, and lifts the freeze no sooner than 90 seconds
+  later, because the store does not promise that two keys reach an edge server together.)
 - Accepted side effect of not forwarding `Host`: the legacy server sees its own private DNS name as the host, so the
   `Location` header of a create carries that name. The parity tests compare the `Location` path only.
 
