@@ -7,6 +7,7 @@ namespace PurchaseDesk.OrdersWrite;
 /// <summary>
 /// The orders-write function: POST /api/purchase-orders, and /approve and /reject on one order. The rules are in
 /// PurchaseOrderCommands; this binds the body as legacy's Web API did and answers with the order as GET returns it.
+/// Creation also takes an Idempotency-Key header (IdempotentOrders).
 /// </summary>
 public static class OrdersWriteEndpoints
 {
@@ -28,6 +29,8 @@ public static class OrdersWriteEndpoints
     public static IServiceCollection AddOrderWrites(this IServiceCollection services)
     {
         services.AddSingleton<PurchaseOrderCommands>();
+        services.AddSingleton(provider => IdempotentOrders.Create(provider.GetRequiredService<PurchaseOrderCommands>(),
+            provider.GetRequiredService<IConfiguration>()));
         // Read when first needed, like the connection string; a missing limit fails the request, never approves.
         services.AddSingleton(provider => new WriteSettings(
             provider.GetRequiredService<IConfiguration>().GetValue<decimal?>(ApprovalLimitSetting)
@@ -38,10 +41,13 @@ public static class OrdersWriteEndpoints
     public static IEndpointRouteBuilder MapOrderWrites(this IEndpointRouteBuilder app)
     {
         app.MapPost("/api/purchase-orders", async (HttpRequest http, PurchaseOrderCommands commands,
-            PurchaseOrderQueries orders, CancellationToken cancellationToken) =>
+            IdempotentOrders idempotent, PurchaseOrderQueries orders, CancellationToken cancellationToken) =>
         {
-            var id = await commands.CreateAsync(await BodyAsync<CreatePurchaseOrderRequest>(http, cancellationToken),
-                cancellationToken);
+            var request = await BodyAsync<CreatePurchaseOrderRequest>(http, cancellationToken);
+            // With an Idempotency-Key a repeat answers with the first order; without one, legacy's behaviour.
+            var id = IdempotentOrders.KeyOf(http.HttpContext) is { } key
+                ? await idempotent.CreateAsync(key, request, http.HttpContext, cancellationToken)
+                : await commands.CreateAsync(request, cancellationToken);
             // CreatedAtRoute: an absolute Location for the new order, and the order as GET returns it.
             var location = $"{http.Scheme}://{http.Host}{http.PathBase}/api/purchase-orders/{id}";
             return Results.Created(location, await orders.GetAsync(id, cancellationToken));

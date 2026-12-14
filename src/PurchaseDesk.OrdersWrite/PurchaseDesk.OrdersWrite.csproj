@@ -2,4 +2,7 @@
   <ItemGroup>
     <ProjectReference Include="../PurchaseDesk.Hosting/PurchaseDesk.Hosting.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="AWS.Lambda.Powertools.Idempotency" />
+  </ItemGroup>
 </Project>
