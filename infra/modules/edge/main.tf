@@ -4,6 +4,9 @@
 # decommission the same distribution, URL and store remain, with API Gateway as the only origin.
 
 locals {
+  # Whether requests can reach the legacy origin: it exists and is attached (make decommission detaches it first).
+  legacy_routed = var.legacy_origin_enabled && var.legacy_origin_attached
+
   # The legacy API's routes, as the router keys them (router.js.tftpl).
   routes = [
     "GET:/api/suppliers",
@@ -56,7 +59,7 @@ resource "aws_cloudfront_function" "router" {
   code = templatefile("${path.module}/router.js.tftpl", {
     kvs_id                = element(split("/", aws_cloudfront_key_value_store.weights.arn), 1)
     new_origin_enabled    = var.new_origin_enabled
-    legacy_origin_enabled = var.legacy_origin_enabled
+    legacy_origin_enabled = local.legacy_routed
   })
   key_value_store_associations = [aws_cloudfront_key_value_store.weights.arn]
 }
@@ -122,7 +125,7 @@ resource "aws_cloudfront_distribution" "this" {
   wait_for_deployment = true # apply ends when the edge serves it
 
   dynamic "origin" {
-    for_each = aws_cloudfront_vpc_origin.legacy
+    for_each = local.legacy_routed ? aws_cloudfront_vpc_origin.legacy : []
     content {
       origin_id   = "legacy"
       domain_name = var.legacy_private_dns
@@ -151,7 +154,7 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   default_cache_behavior {
-    target_origin_id           = var.legacy_origin_enabled ? "legacy" : "new" # the router may switch it per request
+    target_origin_id           = local.legacy_routed ? "legacy" : "new" # the router may switch it per request
     viewer_protocol_policy     = "https-only"
     allowed_methods            = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
     cached_methods             = ["GET", "HEAD"]

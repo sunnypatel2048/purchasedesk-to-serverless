@@ -32,6 +32,14 @@ variable "legacy_enabled" {
   default     = true
 }
 
+# The first apply of make decommission sets this to false: the front door stops using the legacy origin, so the
+# second apply (legacy_enabled and replication_enabled false) can delete the VPC origin.
+variable "legacy_origin_attached" {
+  description = "Whether the front door uses the legacy server as an origin (when legacy_enabled)."
+  type        = bool
+  default     = true
+}
+
 variable "replication_enabled" {
   description = "Run AWS DMS from SQL Server to Aurora (needs legacy_enabled)."
   type        = bool

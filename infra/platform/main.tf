@@ -150,12 +150,13 @@ module "edge" {
   source = "../modules/edge"
   count  = var.legacy_enabled || var.app_enabled ? 1 : 0
 
-  name                  = var.project
-  legacy_origin_enabled = var.legacy_enabled
-  legacy_instance_arn   = try(module.legacy[0].instance_arn, "")
-  legacy_private_dns    = try(module.legacy[0].private_dns, "")
-  new_origin_enabled    = var.app_enabled
-  new_origin_domain     = try(module.serverless[0].api_domain, "")
+  name                   = var.project
+  legacy_origin_enabled  = var.legacy_enabled
+  legacy_origin_attached = var.legacy_origin_attached
+  legacy_instance_arn    = try(module.legacy[0].instance_arn, "")
+  legacy_private_dns     = try(module.legacy[0].private_dns, "")
+  new_origin_enabled     = var.app_enabled
+  new_origin_domain      = try(module.serverless[0].api_domain, "")
 }
 
 # ---------------------------------------------------------------- replication: SQL Server to Aurora (ADR-0014)
