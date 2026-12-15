@@ -131,7 +131,7 @@ resource "aws_iam_role" "function" {
   for_each = local.functions
 
   name               = "${var.name}-${each.key}"
-  description        = "The ${each.key} function: its network interfaces, its logs, and sign-in as ${each.value.database_user}"
+  description        = "The ${each.key} function: its network interfaces, logs and traces, and sign-in as ${each.value.database_user}"
   assume_role_policy = data.aws_iam_policy_document.lambda_trust.json
 }
 
@@ -141,6 +141,14 @@ resource "aws_iam_role_policy_attachment" "vpc_access" {
 
   role       = aws_iam_role.function[each.key].name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+}
+
+# Its X-Ray traces (AWS managed; ADR-0017). Lambda's own daemon sends them.
+resource "aws_iam_role_policy_attachment" "xray" {
+  for_each = local.functions
+
+  role       = aws_iam_role.function[each.key].name
+  policy_arn = "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
 }
 
 # A database token for its own user, and no other (ADR-0015).
@@ -175,7 +183,6 @@ resource "aws_cloudwatch_log_group" "function" {
 }
 
 resource "aws_lambda_function" "this" {
-  #checkov:skip=CKV_AWS_50:X-Ray tracing arrives with the dashboard and alarms (Phase 9.2)
   #checkov:skip=CKV_AWS_115:No reserved concurrency: it would come out of the account's small unreserved pool; API Gateway throttling caps load
   #checkov:skip=CKV_AWS_116:Reads are invoked synchronously by API Gateway; a failed export is retried by Lambda and rerun with a date
   #checkov:skip=CKV_AWS_173:The environment holds no secrets (database host and user name); the AWS managed key encrypts it
@@ -217,6 +224,11 @@ resource "aws_lambda_function" "this" {
     }, lookup(local.extra_environment, each.key, {}))
   }
 
+  # Every invocation traced (ADR-0017): Powertools adds the AWS SDK calls and Aurora queries as subsegments.
+  tracing_config {
+    mode = "Active"
+  }
+
   logging_config {
     log_format            = "JSON"
     log_group             = aws_cloudwatch_log_group.function[each.key].name
@@ -226,6 +238,7 @@ resource "aws_lambda_function" "this" {
 
   depends_on = [
     aws_iam_role_policy_attachment.vpc_access,
+    aws_iam_role_policy_attachment.xray,
     aws_iam_role_policy.database,
   ]
 }
