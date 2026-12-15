@@ -52,6 +52,15 @@ tf_output() { "${TF_PLATFORM[@]}" output -raw "$1" 2>/dev/null || true; }
 # shellcheck disable=SC2034 # used by the scripts that source this file
 TF_DECOMMISSIONED=(-var legacy_enabled=false -var replication_enabled=false)
 
+# legacy_retired: the platform has its front door but no legacy server, so make decommission has run (all or part of
+# the way). With the switches on, the front door cannot exist without the server it points at.
+legacy_retired() {
+  local state
+  state="$("${TF_PLATFORM[@]}" state list 2>/dev/null)" || return 1
+  grep -qxF 'module.edge[0].aws_cloudfront_distribution.this' <<<"$state" \
+    && ! grep -qxF 'module.legacy[0].aws_instance.legacy' <<<"$state"
+}
+
 # with_api_key <command...>: runs the command with $API_KEY_HEADER naming a private file that holds
 # "X-Api-Key: <key>", for curl -H @file. The key never appears on a command line or in the output.
 with_api_key() {

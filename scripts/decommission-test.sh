@@ -9,13 +9,21 @@
 # 2. It refuses, changing nothing, when a route is not at 100, writes are frozen or DMS is still running, and when
 #    the plan deletes or replaces anything outside the legacy side, creates anything, or removes nothing.
 # 3. A check that fails afterwards (the legacy origin still answering) fails the run.
+# 4. Afterwards make up refuses, changing nothing, and make down destroys with the same switches off.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/repo/scripts"
-cp "$ROOT/scripts/lib.sh" "$ROOT/scripts/decommission.sh" "$work/repo/scripts/"
+mkdir -p "$work/repo/infra/bootstrap"
+: > "$work/repo/infra/bootstrap/backend.hcl"
+cp "$ROOT/scripts/lib.sh" "$ROOT/scripts/decommission.sh" "$ROOT/scripts/up.sh" "$ROOT/scripts/down.sh" \
+  "$work/repo/scripts/"
+# make down's helpers: stopping DMS and finding leftovers are not what is tested here.
+printf '#!/usr/bin/env bash\nexit 0\n' > "$work/repo/scripts/dms.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$work/repo/scripts/leftovers.sh"
+chmod +x "$work/repo/scripts/"*.sh
 
 # ---------------------------------------------------------------- the fakes
 # State, in $STATE: tfstate (addresses), plan.json (what terraform plan would do), kvs (key<TAB>value lines), dms
@@ -28,6 +36,7 @@ cat > "$work/bin/terraform" <<'SH'
 set -euo pipefail
 event() { echo "$*" >> "$STATE/events"; }
 args=" $* "
+vars="$(grep -o -- '-var [a-z_]*=[a-z]*' <<<"$args" | tr '\n' ' ' || true)"
 case "$args" in
   *" init "*) ;;
   *" output "*)
@@ -38,10 +47,10 @@ case "$args" in
     esac ;;
   *" state list "*) cat "$STATE/tfstate" ;;
   *" plan "*)
-    vars="$(grep -o -- '-var [a-z_]*=[a-z]*' <<<"$args" | tr '\n' ' ')"
-    event "plan ${vars% }"
+    event "plan${vars:+ ${vars% }}"
     out="$(grep -o -- '-out=[^ ]*' <<<"$args")"; : > "${out#-out=}" ;;
   *" show -json "*) cat "$STATE/plan.json" ;;
+  *" destroy "*) event "destroy${vars:+ ${vars% }}"; : > "$STATE/tfstate" ;;
   *" apply "*)
     event "apply"
     jq -r '.resource_changes[] | select(.change.actions == ["delete"]) | .address' "$STATE/plan.json" > "$STATE/gone"
@@ -183,7 +192,8 @@ fresh() {
 
 run() { # run [VAR=value...]: leaves the output in $output and the exit status in $status
   status=0
-  output="$(env "$@" PATH="$work/bin:$PATH" AWS_PROFILE=fake "$work/repo/scripts/decommission.sh" 2>&1)" || status=$?
+  output="$(env "$@" PATH="$work/bin:$PATH" AWS_PROFILE=fake "$work/repo/scripts/${SCRIPT:-decommission}.sh" 2>&1)" \
+    || status=$?
 }
 
 echo "1. A finished migration is decommissioned"
@@ -240,6 +250,17 @@ fresh; run FAKE_APPLY=keep-origin
 expect "the legacy origin still answers: exit 1" test "$status" == 1
 expect "  ...and says which check" has "GET /api/suppliers forced to legacy answered '200 legacy', not '200 new'"
 expect "  ...status FAIL" has "status=FAIL"
+
+echo "4. Afterwards make up refuses and make down uses the same switches"
+fresh; SCRIPT=down run
+expect "make down before a decommission: a plain destroy" event "destroy"
+fresh; run; : > "$STATE/events"; SCRIPT=up run
+expect "make up after a decommission: exit 1" test "$status" == 1
+expect "  ...and says why" has "The platform is decommissioned"
+expect "  ...with nothing applied" test ! -s "$STATE/events"
+SCRIPT=down run
+expect "make down after a decommission: passes" test "$status" == 0
+expect "  ...destroying with both switches off" event "destroy -var legacy_enabled=false -var replication_enabled=false"
 
 echo
 if (( failures )); then
