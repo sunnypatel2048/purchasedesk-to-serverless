@@ -48,6 +48,10 @@ tf_init() { "${TF_PLATFORM[@]}" init -input=false -backend-config=../bootstrap/b
 # tf_output <name>: a platform output, or nothing if it does not exist (or is null).
 tf_output() { "${TF_PLATFORM[@]}" output -raw "$1" 2>/dev/null || true; }
 
+# The platform without its legacy side (make decommission, ADR-0007): the same code with both switches off.
+# shellcheck disable=SC2034 # used by the scripts that source this file
+TF_DECOMMISSIONED=(-var legacy_enabled=false -var replication_enabled=false)
+
 # with_api_key <command...>: runs the command with $API_KEY_HEADER naming a private file that holds
 # "X-Api-Key: <key>", for curl -H @file. The key never appears on a command line or in the output.
 with_api_key() {
