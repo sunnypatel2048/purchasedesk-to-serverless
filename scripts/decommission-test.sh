@@ -159,6 +159,7 @@ WRITES="POST:/api/purchase-orders POST:/api/purchase-orders/{id}/approve POST:/a
 # What a platform after make up holds, in part: the legacy side, and what stays.
 LEGACY_SIDE='module.legacy[0].aws_instance.legacy
 module.legacy[0].aws_iam_role.legacy
+module.legacy[0].aws_cloudwatch_metric_alarm.status_check
 module.dms[0].aws_dms_replication_instance.this
 module.dms[0].aws_dms_replication_task.this
 module.edge[0].aws_cloudfront_vpc_origin.legacy[0]
@@ -190,7 +191,7 @@ detach_plan() {
 decommission_plan() {
   local address args=()
   while IFS= read -r address; do args+=("delete $address"); done <<<"$LEGACY_SIDE"
-  plan "${args[@]}" "$@"
+  plan "${args[@]}" "update module.observability[0].aws_cloudwatch_dashboard.this" "$@"
 }
 
 # fresh [read weight] [write weight] [frozen] [dms status]: a new state directory, ready for a decommission by default.
@@ -231,7 +232,7 @@ expect "  ...the dms role's login taken away" event "aurora: alter role dms nolo
 expect "  ...a forced request to legacy answered by new" has "GET /api/suppliers forced to legacy: 200 new"
 expect "  ...the legacy API key alone opens nothing" has "with the legacy API key alone: 401"
 expect "  ...and it says what it removed" \
-  grep -Eq 'RESULT decommission detach_s=[0-9]+ apply_s=[0-9]+ removed=7 failed_checks=0 status=PASS' <<<"$output"
+  grep -Eq 'RESULT decommission detach_s=[0-9]+ apply_s=[0-9]+ removed=8 failed_checks=0 status=PASS' <<<"$output"
 expect "  ...what stays is still in the state" test "$(cat "$STATE/tfstate")" == "$STAYS"
 : > "$STATE/events"; run
 expect "a second run passes" test "$status" == 0
@@ -276,6 +277,9 @@ expect "  ...with nothing changed" no_changes
 expect "  ...and names it" has "delete module.edge[0].aws_cloudfront_vpc_origin.legacy[0]"
 fresh; detach_plan "create module.legacy[0].aws_ssm_association.boot"; run
 expect "the detach plan creates something" test "$status" == 1
+expect "  ...with nothing changed" no_changes
+fresh; decommission_plan "update module.observability[0].aws_cloudwatch_metric_alarm.api_5xx"; run
+expect "the plan changes an alarm in place" test "$status" == 1
 expect "  ...with nothing changed" no_changes
 fresh; detach_plan "update module.serverless[0].aws_lambda_function.write"; run
 expect "the detach plan changes more than the front door" test "$status" == 1

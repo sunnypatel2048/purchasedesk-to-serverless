@@ -120,4 +120,18 @@ fi
 printf '\nReplication (AWS DMS)\n'
 "$ROOT/scripts/dms.sh" status 2>/dev/null || printf '  unknown (scripts/dms.sh status failed)\n'
 
+# Each alarm's state (ADR-0017): an unattended run checks that none is in ALARM. They email the alerts topic too.
+printf '\nAlarms\n'
+alarms="$(aws cloudwatch describe-alarms --region "$REGION" --alarm-name-prefix "$PROJECT-" \
+  --query 'MetricAlarms[].[AlarmName,StateValue]' --output text 2>/dev/null)"
+if [[ -n "$alarms" && "$alarms" != "None" ]]; then
+  awk -F'\t' '{ printf "  %-36s %s\n", $1, $2 }' <<<"$alarms"
+  printf '  in ALARM: %s\n' "$(awk -F'\t' '$2 == "ALARM"' <<<"$alarms" | wc -l | tr -d ' ')"
+else
+  printf '  none\n'
+fi
+dashboard="$(tf_output dashboard_name)"
+[[ -n "$dashboard" ]] && printf '  dashboard: https://%s.console.aws.amazon.com/cloudwatch/home?region=%s#dashboards/dashboard/%s\n' \
+  "$REGION" "$REGION" "$dashboard"
+
 printf '\nTear it all down: make down\n'

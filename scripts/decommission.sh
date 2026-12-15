@@ -10,7 +10,7 @@
 #           the legacy origin. It may only change those two in place. CloudFront refuses to delete a VPC origin a
 #           distribution still uses, and in one apply Terraform deletes it before it updates the distribution.
 #   delete  legacy_enabled and replication_enabled false: it may only delete the resources below, and change the
-#           front door in place. It is planned and checked once before the detach and again after it.
+#           front door and the dashboard in place. It is planned and checked once before the detach and again after it.
 # Anything else (a deletion of Aurora or a function, a replacement, a creation) and it refuses. A refusal of the first
 # delete plan or of the detach plan changes nothing.
 # Afterwards every request through the front door must be answered by new, even one forced to legacy, and the
@@ -25,7 +25,8 @@ log_to decommission
 
 # The plan may delete only these, and change only those in place.
 DELETABLE='^module\.(legacy|dms)\[0\]\.|^module\.edge\[0\]\.aws_cloudfront_vpc_origin\.legacy\[0\]$|^module\.network\.aws_vpc_endpoint\.interface\["(ssm|ssmmessages)"\]$'
-UPDATABLE='^module\.edge\[0\]\.aws_cloudfront_(distribution\.this|function\.router)$'
+# The dashboard loses the legacy server's and DMS's widgets.
+UPDATABLE='^module\.edge\[0\]\.aws_cloudfront_(distribution\.this|function\.router)$|^module\.observability\[0\]\.aws_cloudwatch_dashboard\.this$'
 NOTHING='^$'
 DETACH=(-var legacy_origin_attached=false -target='module.edge[0].aws_cloudfront_distribution.this'
   -target='module.edge[0].aws_cloudfront_function.router')

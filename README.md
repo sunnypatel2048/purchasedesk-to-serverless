@@ -77,6 +77,11 @@ Scheduler invokes it at 01:30 UTC, and it writes yesterday's approved orders to 
 bytes (Windows-1252, CRLF, en-US formats). `TF_VAR_app_snapstart=true make up` publishes the functions with
 SnapStart snapshots, so `make coldstart` can measure cold starts with and without it.
 
+Every function sends X-Ray traces, with a subsegment for each AWS call and each database operation. Alarms on front
+door and API errors, throttles, export failures and the legacy server's status checks email the alerts topic, and one
+CloudWatch dashboard shows legacy against new, the API, each function and Aurora; `make status` lists each alarm's state
+and links the dashboard ([ADR-0017](docs/adr/0017-observability-traces-alarms-dashboard.md)).
+
 `make up` also creates Aurora and applies the schema migrations in `database/migrations` through the RDS Data API
 ([ADR-0013](docs/adr/0013-schema-migrations-through-the-data-api.md)). Then AWS DMS copies the legacy data into it and keeps
 it current ([ADR-0014](docs/adr/0014-dms-replication-from-sql-server.md)), and `make verify` (which `make up` runs)

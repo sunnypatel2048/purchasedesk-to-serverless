@@ -246,3 +246,24 @@ resource "terraform_data" "boot_wait" {
     command = "${path.root}/../../scripts/wait-for-legacy-boot.sh ${aws_instance.legacy.id} ${aws_ssm_association.boot.association_id} ${var.boot_timeout_seconds}"
   }
 }
+
+# ---------------------------------------------------------------- alarm (ADR-0017)
+
+# The server failing its EC2 status checks for two minutes running. Status checks report every minute even with basic
+# monitoring; none yet (booting) is not a failure. Deleted with the server at decommission.
+resource "aws_cloudwatch_metric_alarm" "status_check" {
+  alarm_name          = "${var.name}-legacy-status-check"
+  alarm_description   = "Legacy server: EC2 status checks failed for 2 minutes (ADR-0017)"
+  namespace           = "AWS/EC2"
+  metric_name         = "StatusCheckFailed"
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 2
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  dimensions = {
+    InstanceId = aws_instance.legacy.id
+  }
+  alarm_actions = [var.alerts_topic_arn]
+}

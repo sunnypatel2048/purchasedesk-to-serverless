@@ -137,3 +137,8 @@ output "dms_replication_instance_arn" {
   description = "The DMS replication instance."
   value       = try(module.dms[0].replication_instance_arn, null)
 }
+
+output "dashboard_name" {
+  description = "The CloudWatch dashboard (null without the new side)."
+  value       = try(module.observability[0].dashboard_name, null)
+}

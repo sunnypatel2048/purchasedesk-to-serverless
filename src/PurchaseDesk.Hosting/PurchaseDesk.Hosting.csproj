@@ -4,6 +4,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Amazon.Lambda.AspNetCoreServer.Hosting" />
     <PackageReference Include="AWSSDK.RDS" />
+    <PackageReference Include="AWS.Lambda.Powertools.Tracing" />
     <ProjectReference Include="../PurchaseDesk.Domain/PurchaseDesk.Domain.csproj" />
   </ItemGroup>
 </Project>

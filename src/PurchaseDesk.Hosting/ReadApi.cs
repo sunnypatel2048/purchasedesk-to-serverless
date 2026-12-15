@@ -38,6 +38,7 @@ public static class ReadApi
     /// </summary>
     public static WebApplicationBuilder CreateBuilder(string[] args, params string[] warmUpPaths)
     {
+        Observability.EnableTracing();
         var builder = WebApplication.CreateBuilder(args);
         builder.Services.AddAWSLambdaHosting(LambdaEventSource.HttpApi);
         foreach (var path in warmUpPaths)

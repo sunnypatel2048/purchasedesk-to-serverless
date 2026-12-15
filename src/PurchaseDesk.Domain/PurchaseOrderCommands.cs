@@ -87,6 +87,7 @@ public sealed class PurchaseOrderCommands(NpgsqlDataSource dataSource)
 
         var total = lines.Sum(l => l.Amount);
 
+        using var trace = DatabaseTrace.Begin("order create");
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
@@ -156,6 +157,7 @@ public sealed class PurchaseOrderCommands(NpgsqlDataSource dataSource)
         if (IsBlank(request.DecidedBy))
             throw new InvalidRequestException(DecidedByRequired);
 
+        using var trace = DatabaseTrace.Begin("order decision");
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 

@@ -167,9 +167,12 @@ instead. Each later phase adds to this file.
 - **SnapStart** (off unless `app_snapstart` is set): a snapshot holds the function's memory after start-up, so
   nothing secret may be in it. The requests sent before the snapshot never reach the database, so it holds no
   connection and no IAM token (a test checks this), and the function's credentials come from Lambda after the restore.
+- **Traces** (X-Ray, [ADR-0017](adr/0017-observability-traces-alarms-dashboard.md)) carry each AWS call, with its
+  table or bucket, and each database operation by name and timing, never a query's parameters or a request's body.
+  Each function may only write traces (`AWSXRayDaemonWriteAccess`).
 - Accepted: the API's own `execute-api` URL is reachable directly as well as through CloudFront (a token is needed
-  either way); no X-Ray yet (Phase 9.2); the AWS managed keys for logs and the functions' environment. Production
-  would accept only CloudFront (a private integration or a WAF rule) and use customer managed keys.
+  either way); the AWS managed keys for logs and the functions' environment. Production would accept only CloudFront
+  (a private integration or a WAF rule) and use customer managed keys.
 
 ## Known limitations
 
