@@ -100,11 +100,13 @@ fake AWS commands, and checks that analysis on fixture files, in seconds.
 
 `make decommission` ends the migration: the same Terraform with `legacy_enabled` and `replication_enabled` false
 ([ADR-0007](docs/adr/0007-terraform-three-layers.md)). It runs only once the cutover is done (every route at 100, no
-freeze, DMS stopped), and checks the plan before applying it: it may delete only the legacy server, DMS, the VPC
-origin and the Systems Manager endpoints, and change only the distribution and its router. The front door keeps its
-URL and KeyValueStore, with API Gateway as its only origin. Afterwards every request through it must be answered by
-new, even one forced to legacy, and the legacy API key alone gets 401. `make up` then refuses until `make down`, and
-`make down` destroys what is left. `make decommission-test` checks all this against fake AWS commands, in seconds.
+freeze, DMS stopped), and applies in two steps, each plan checked first. The detach changes only the distribution
+and its router, so the front door stops using the legacy origin (CloudFront will not delete a VPC origin a
+distribution still uses). The delete may remove only the legacy server, DMS, the VPC origin and the Systems Manager
+endpoints. The front door keeps its URL and KeyValueStore, with API Gateway as its only origin. Afterwards every
+request through it must be answered by new, even one forced to legacy, and the legacy API key alone gets 401.
+`make up` then refuses until `make down`, and `make down` destroys what is left. `make decommission-test` checks
+all this against fake AWS commands, in seconds.
 
 ## License
 
