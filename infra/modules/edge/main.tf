@@ -1,6 +1,7 @@
 # The front door (ADR-0004): one CloudFront distribution on its default domain, a VPC origin reaching the private
 # legacy server, and a viewer-request function that picks the origin per request from weights in a KeyValueStore.
-# Every route starts at legacy; scripts change weights at runtime and Terraform ignores those changes.
+# Every route starts at legacy; scripts change weights at runtime and Terraform ignores those changes. After make
+# decommission the same distribution, URL and store remain, with API Gateway as the only origin.
 
 locals {
   # The legacy API's routes, as the router keys them (router.js.tftpl).
@@ -53,8 +54,9 @@ resource "aws_cloudfront_function" "router" {
   runtime = "cloudfront-js-2.0"
   publish = true
   code = templatefile("${path.module}/router.js.tftpl", {
-    kvs_id             = element(split("/", aws_cloudfront_key_value_store.weights.arn), 1)
-    new_origin_enabled = var.new_origin_enabled
+    kvs_id                = element(split("/", aws_cloudfront_key_value_store.weights.arn), 1)
+    new_origin_enabled    = var.new_origin_enabled
+    legacy_origin_enabled = var.legacy_origin_enabled
   })
   key_value_store_associations = [aws_cloudfront_key_value_store.weights.arn]
 }
@@ -62,6 +64,8 @@ resource "aws_cloudfront_function" "router" {
 # ---------------------------------------------------------------- the legacy origin, inside the VPC
 
 resource "aws_cloudfront_vpc_origin" "legacy" {
+  count = var.legacy_origin_enabled ? 1 : 0
+
   vpc_origin_endpoint_config {
     name                   = "${var.name}-legacy"
     arn                    = var.legacy_instance_arn
@@ -117,12 +121,15 @@ resource "aws_cloudfront_distribution" "this" {
   is_ipv6_enabled     = true
   wait_for_deployment = true # apply ends when the edge serves it
 
-  origin {
-    origin_id   = "legacy"
-    domain_name = var.legacy_private_dns
+  dynamic "origin" {
+    for_each = aws_cloudfront_vpc_origin.legacy
+    content {
+      origin_id   = "legacy"
+      domain_name = var.legacy_private_dns
 
-    vpc_origin_config {
-      vpc_origin_id = aws_cloudfront_vpc_origin.legacy.id
+      vpc_origin_config {
+        vpc_origin_id = origin.value.id
+      }
     }
   }
 
@@ -144,7 +151,7 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   default_cache_behavior {
-    target_origin_id           = "legacy" # the router may switch the origin per request
+    target_origin_id           = var.legacy_origin_enabled ? "legacy" : "new" # the router may switch it per request
     viewer_protocol_policy     = "https-only"
     allowed_methods            = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
     cached_methods             = ["GET", "HEAD"]

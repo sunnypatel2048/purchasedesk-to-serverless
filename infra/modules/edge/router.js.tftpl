@@ -1,18 +1,22 @@
 // Viewer-request router for the PurchaseDesk front door (cloudfront-js-2.0; ADR-0004).
-// Rendered by Terraform: kvs_id and new_origin_enabled are filled in. Unit tests: tests/router.test.mjs.
+// Rendered by Terraform: kvs_id, new_origin_enabled and legacy_origin_enabled are filled in. Unit tests:
+// tests/router.test.mjs.
 //
 // For each API request it decides the origin, "legacy" (the Windows server) or "new" (API Gateway, Phase 6):
 //   1. writes-frozen = "true" in the KeyValueStore: every write is answered here with 503 and Retry-After
 //   2. a valid override (x-force-origin plus the KeyValueStore's override-token) forces a side, for parity tests
 //   3. otherwise the route's weight (0-100) and a hash of X-Client-Id (or the viewer IP) pick the side, so one
 //      client stays on one side as the weight rises
-// Unknown paths always go to legacy. "new" is chosen only while that origin exists (new_origin_enabled).
+// Unknown paths always go to legacy. "new" is chosen only while that origin exists (new_origin_enabled). Once the
+// legacy origin is gone (make decommission: legacy_origin_enabled false), every request goes to new, and only the
+// write freeze is still read from the store.
 //
 // Runtime rule found in Phase 0.5: no await inside call arguments; assign to a variable first.
 import cf from 'cloudfront';
 
 var kvs = cf.kvs('${kvs_id}');
 var NEW_ORIGIN_ENABLED = ${new_origin_enabled};
+var LEGACY_ORIGIN_ENABLED = ${legacy_origin_enabled};
 
 // The legacy API's routes, with numeric ids written {id}. Weights are keyed weight:<METHOD>:<route>.
 var ROUTES = {
@@ -67,7 +71,7 @@ function header(headers, name) {
 }
 
 function choose(side) {
-  var origin = side === 'new' && NEW_ORIGIN_ENABLED ? 'new' : 'legacy';
+  var origin = !LEGACY_ORIGIN_ENABLED || (side === 'new' && NEW_ORIGIN_ENABLED) ? 'new' : 'legacy';
   cf.selectRequestOriginById(origin);
   return origin;
 }
@@ -107,7 +111,12 @@ async function handler(event) {
     }
   }
 
-  // 3. Weighted, sticky choice per route. Unknown paths go to legacy without reading the store.
+  // 3. Weighted, sticky choice per route. Unknown paths go to legacy without reading the store. Without the legacy
+  //    origin there is nothing to weigh.
+  if (!LEGACY_ORIGIN_ENABLED) {
+    choose('new');
+    return request;
+  }
   var route = routeOf(request.method, request.uri);
   if (route === null) {
     choose('legacy');
