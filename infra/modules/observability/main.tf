@@ -10,16 +10,18 @@ locals {
 
 # ---------------------------------------------------------------- alarms
 
-# More than 5% of the front door's requests answered 5xx over 10 minutes, once there are at least 100 of them: the
-# rate is a percentage, so with no load one failed script request would read as 20% or more. The write freeze answers
-# writes 503 on purpose: about 140 s at about 15% of traffic (Phase 8.5) is about 3.5% over 10 minutes, so a cutover
-# does not fire it, while an origin that is down does. CloudFront's metrics exist only in us-east-1, the platform's
-# region.
+# More than 30% of the front door's requests answered 5xx for 3 minutes in a row, each minute judged on its own. The
+# write freeze answers writes 503 on purpose, and writes are about a quarter of traffic, so even a freeze that refused
+# every write stays under 30% (Phase 9.2: 17.4% in its worst minute); an origin that is down fails reads too and reads
+# near 100%. A 10-minute average could not tell them apart: freezes run 137 to 190 s, and the average covers only the
+# minutes with data. A minute with fewer than 50 requests counts as fine, since one failed script request would read as
+# 20% or more. CloudFront's metrics exist only in us-east-1, the platform's region.
 resource "aws_cloudwatch_metric_alarm" "front_door_5xx" {
   alarm_name          = "${var.name}-front-door-5xx"
-  alarm_description   = "Front door: more than 5% of at least 100 requests answered 5xx over 10 minutes (ADR-0017)"
-  evaluation_periods  = 1
-  threshold           = 5
+  alarm_description   = "Front door: over 30% of requests 5xx for 3 minutes in a row, at 50 or more a minute (ADR-0017)"
+  evaluation_periods  = 3
+  datapoints_to_alarm = 3
+  threshold           = 30
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.alarm_actions
@@ -29,7 +31,7 @@ resource "aws_cloudwatch_metric_alarm" "front_door_5xx" {
     metric {
       namespace   = "AWS/CloudFront"
       metric_name = "5xxErrorRate"
-      period      = 600
+      period      = 60
       stat        = "Average"
       dimensions = {
         DistributionId = var.distribution_id
@@ -43,7 +45,7 @@ resource "aws_cloudwatch_metric_alarm" "front_door_5xx" {
     metric {
       namespace   = "AWS/CloudFront"
       metric_name = "Requests"
-      period      = 600
+      period      = 60
       stat        = "Sum"
       dimensions = {
         DistributionId = var.distribution_id
@@ -54,8 +56,8 @@ resource "aws_cloudwatch_metric_alarm" "front_door_5xx" {
 
   metric_query {
     id          = "loaded_rate"
-    expression  = "IF(requests >= 100, rate, 0)"
-    label       = "5xx rate (%), at 100 requests or more"
+    expression  = "IF(requests >= 50, rate, 0)"
+    label       = "5xx rate (%), in a minute of 50 requests or more"
     return_data = true
   }
 }

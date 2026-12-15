@@ -35,7 +35,7 @@ The rest has to fit four constraints:
 
   | Alarm | Fires when | Why that threshold |
   |---|---|---|
-  | Front door 5xx | Above 5% averaged over 10 minutes, of at least 100 requests | The freeze, about 140 s at about 15% of traffic, averages about 3.5%; with no load, one failed request would be 20% or more |
+  | Front door 5xx | Above 30% for 3 minutes in a row, each minute judged on its own; a minute of under 50 requests counts as fine | Writes are about a quarter of traffic, so even a freeze that refuses every write stays under 30%; an origin that is down reads near 100%. With no load, one failed request would be 20% or more |
   | New API 5xx | 5 or more in 5 minutes | The freeze's 503s come from the router, before API Gateway |
   | Function throttles | Any, summed over the functions | The concurrency quota is 10 |
   | Export errors | Any | The nightly export |
@@ -69,6 +69,12 @@ The rest has to fit four constraints:
   month each, prorated by the hour, so cents per session. The dashboard is up to $3 a month, or nothing within the
   account's three free dashboards. X-Ray's free tier covers the demo's traces.
 - `make leftovers` checks for alarms and the dashboard by name.
+- **A partial outage under 30% does not fire the front door alarm**, for example one read route failing while the
+  rest answer. On the new side the API 5xx alarm counts errors rather than a rate, so it still fires. On the legacy
+  side, an app failing on a healthy server shows only on the dashboard, until decommission removes it.
+- The front door alarm first averaged 10 minutes against 5%, assuming a freeze of about 140 s. The Phase 9.2 cutover
+  under load fired it: freezes run 137 to 190 s, and the average covers only the minutes with data, which read 6.5%
+  ([measurements](../measurements.md)). Judging each minute on its own removes both problems.
 
 ## Alternatives considered
 
