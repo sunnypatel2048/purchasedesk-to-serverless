@@ -60,9 +60,8 @@ The rest has to fit four constraints:
 
 - A trace shows where a slow request spent its time: initialisation, the database (including a resume) or an AWS
   call.
-- **Unconfirmed: will traces leave the VPC?** The X-Ray daemon belongs to Lambda, and the documentation does not say
-  whether traces from a function in a VPC without NAT need an `xray` interface endpoint. The Phase 9.2 session checks.
-  If they don't arrive, an endpoint costs about $0.01 an hour.
+- Traces leave the VPC without NAT or an `xray` interface endpoint: the Phase 9.2 session found every function
+  segment and its subsegments in X-Ray ([measurements](../measurements.md)).
 - Powertools Tracing and the X-Ray SDK add about 0.3 MB to each function's zip and some work at start-up, which
   `make coldstart` measures against Phase 6.6.
 - **Cost.** The alarms watch nine metrics (the throttles alarm sums four, the front door's reads two) at $0.10 a

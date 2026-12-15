@@ -432,6 +432,79 @@ targeted at the front door that detaches the legacy origin, then plans the delet
 
 A whole decommission in one run, both applies from the start, is still to be timed (Phase 9.4's clean cycles).
 
+## Phase 9.2: traces, alarms and the dashboard on AWS (2026-12-15)
+
+A fresh `make up` with app release `048cf88` (X-Ray tracing, the alarms and the dashboard), then `make coldstart`
+twice, every read route to 100%, `make cutover-load` (k6 from a Mac at 10 requests a second for 10 minutes, the 8.5
+mix), `make decommission` without load, and `make down`.
+
+**Traces**
+
+| What | Result | How |
+|---|---|---|
+| Traces from functions in a VPC with no NAT | Arrive: each request has Lambda's segment and the function's own, with its subsegments. No `xray` endpoint needed | `get-trace-summaries`, `batch-get-traces`, seconds after the requests |
+| Read subsegments, warm | "Aurora suppliers list" 1 to 2 ms, "supplier get" 61 ms, "order get" 2 to 15 ms, "orders search" 36 ms | X-Ray |
+| Write subsegments, under load | "Aurora order create" 6 ms, "order decision" 5 to 6 ms, "order get" 1 ms | X-Ray |
+| With an `Idempotency-Key` | The first create: DynamoDB `PutItem` 365 ms and `UpdateItem` 14 ms on `purchasedesk-idempotency`, "Aurora order create" 727 ms (a new connection). The repeat: `PutItem` 63 ms, then the order read back; one order | X-Ray, two POSTs with one key (k6 sends no key, so its creates make no DynamoDB call) |
+| A cold start, traced | Init 364 to 454 ms, then the first "Aurora order get" 767 to 843 ms (IAM token, TLS, first connection); the rest of the first request about 400 ms | X-Ray, `make coldstart` |
+| The trace ID in the logs | Every request's `platform.report` line carries it (`record.tracing.value`) with the request ID. The functions wrote no app lines at their log level, so none to check | CloudWatch Logs |
+
+Powertools prefixes subsegment names with "## ".
+
+**Cold starts against Phase 6.6** (SnapStart off, 2 rounds × 2 functions × 5 requests)
+
+| What | Phase 6.6 | With tracing |
+|---|---|---|
+| Init, median per round | 342 to 487 ms (max 508) | 373 to 576 ms (max 889) |
+| First request's duration | 1.56 to 2.05 s | 1.63 to 1.70 s |
+| Cold start in all | 1.95 to 2.55 s (max 2.60) | 2.00 to 2.26 s (max 2.53) |
+| Seen by the client | 2.24 to 2.88 s | 2.37 to 2.65 s (max 2.93) |
+
+Init is about 50 to 90 ms slower at the median; a cold start in all is unchanged.
+
+**Alarms**
+
+| What | Result | How |
+|---|---|---|
+| After `make up` | 6 alarms, all OK; no email (ALARM action only) | `make status` |
+| An alarm's email | `set-alarm-state` put the API 5xx alarm in ALARM; SNS delivered 1, failed 0; back to OK 79 s later at its next evaluation | Alarm history, SNS `NumberOfNotificationsDelivered` |
+| Function throttles during the cutover load | **Fired** (ALARM 21:32, OK 21:37 UTC): 2 `orders-read` invocations throttled, which API Gateway answered 5xx | Alarm history, Lambda `Throttles` |
+| Front door 5xx during the cutover load | **Fired** (21:38 UTC), and went between ALARM and OK until 21:47 as the 10-minute window moved over the freeze | Alarm history |
+| `make decommission` | Its plan check allowed the dashboard update; the dashboard lost its legacy and DMS widgets (12 left) and the legacy status-check and DMS lag alarms went with their resources; no alarm from the decommission itself | `make decommission`, `get-dashboard` |
+
+**Why the front door alarm fired.** The freeze's 503s made the front door's per-minute 5xx rate 3.1%, 17.4%, 14.8%
+and 14.3%. The alarm averages the minutes it has: its window began before k6 started, so the freeze filled more of
+it, and it read 6.5% against the 5% threshold. ADR-0017 assumed a freeze of about 140 s (Phase 9.1's 137 s); Phase
+8.5's were 164 and 178 s and this one 190 s. Three minutes at about 15% is 4.5% even over a full window, so 5% left
+no margin. The threshold needs to change.
+
+**Why reads were throttled.** At 21:31:07 UTC, 40 s before the freeze, one warm `orders-read` request spent 1,751 ms
+in "Aurora order get" (no Init: not a cold start). At about 11 requests a second the requests behind it each started
+an environment: X-Ray shows 8 cold starts of 2.2 to 2.8 s at 21:31:07 to 21:31:09, and Lambda's concurrency reached
+the account's quota of 10, so 2 reads were throttled. From `make up` until DMS stopped at the cutover, Aurora ran at
+or near its maximum of 2 capacity units (5-minute averages 1 to 2, CPU 33 to 69%), and its CPU reached 100% within
+each minute around the stall; once DMS stopped it ran at about 1. Phase 8.5's two runs had no throttles.
+
+**The cutover under load**
+
+| What | Result | How |
+|---|---|---|
+| Freeze | 190 s (target 180: the cutover passed and noted it) | `make cutover` |
+| Where it went, seconds from the freeze | Deny 7; nearest edge 503 38; write weights 39; drained 46; `make verify` 96; DMS stopped 151; sequences 152; the switch 153; test order PO-002227 at 190 | `make cutover` RESULT lines |
+| Requests | 6,627; **2 failed checks**: the 2 throttled reads | k6 |
+| Writes | 1,539: 440 on legacy, 234 refused by the front door (503), 53 refused by legacy (500), 812 on new; none outside their window | k6's write log |
+| Orders acknowledged (201) and in Aurora | 626 and 626; lost, unacknowledged, duplicated, wrong status 0, 0, 0, 0 | `make cutover-load` |
+| Latency, all requests | p50 / p95 / p99 52 / 91 / 117 ms, maximum 2.8 s | k6, from the Mac |
+
+**Times**
+
+| What | Result | How |
+|---|---|---|
+| `make up`; reads to 100% at the edge | 18m06s; 63 s | Script timers |
+| `make coldstart` | 1m03s and 1m02s | Script timer |
+| `make decommission` | 11m50s: detach 39 s, delete 601 s for 30 resources (with DMS's), every check passed | Script timer |
+| `make down` | 22m47s (destroy 22m01s, 100 resources); leftovers clean, alarms and dashboards included | Script timer |
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
