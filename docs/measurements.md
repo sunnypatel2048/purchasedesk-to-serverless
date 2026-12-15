@@ -397,6 +397,41 @@ it printed was as expected (above). The fix is in the same change as these figur
 `make up` took 17m52s, and the reads reached 100% at the edge in 55 s. `make down` took 22m53s; leftovers clean. The lag median after `make up` was -0.113 s:
 the two servers' clocks differed by more than the lag itself.
 
+## Phase 9.1: decommissioning under load (2026-12-15)
+
+A fresh `make up`, every read route at 100%, `make cutover`, then `make decommission` with k6 running from a Mac
+through the front door at 10 requests a second for 25 minutes (the 7.2 mix). App release `49bbe33`.
+
+| What | Result | How |
+|---|---|---|
+| `make up`; reads to 100% at the edge | 17m32s; 80 s | Script timers |
+| `make cutover` | Freeze 137 s (target under 180 s); test order PO-002001 | `make cutover` |
+
+**The first attempt, one apply (`a1f603c`), failed part-way.** The plan check passed: 29 deletions, all on the legacy
+side, and the distribution and router changed in place. The router went live in 3 s, sending every request to new,
+and 20 resources were deleted (DMS's replication instance took 6m37s). Then CloudFront refused to delete the VPC
+origin, because the distribution still used it: in one apply Terraform deletes a dependency before it updates what
+uses it. The run stopped after 461 s, with the server, the VPC origin and the Systems Manager endpoints still there.
+k6 saw none of it: 17,292 requests over the 25 minutes, 0 failed, and the legacy app's own log shows no request in
+that window.
+
+**The fix, two applies, finished from that state.** `make decommission` now checks the delete plan, applies a plan
+targeted at the front door that detaches the legacy origin, then plans the delete again, checks it and applies it.
+
+| What | Result | How |
+|---|---|---|
+| Detach | 51 s (the distribution deployed in 46 s) | `detach_s` |
+| Delete | 601 s for the remaining 9 resources: the VPC origin 7m3s, the two endpoints 2m22s, the server 31s | `apply_s`, Terraform's timers |
+| Checks through the front door | Every read route 200 from new; a request forced to legacy 200 from new; an order with no lines 400 from new; the legacy API key alone 401 | `make decommission` |
+| Left in the account | No instance, no DMS replication instance, no VPC origin | `make decommission` |
+| Whole run | 11m54s | Script timer |
+| k6 during it | 17,254 requests, 0 failed; p50 / p95 / p99 52 / 68 / 105 ms, maximum 2.9 s | k6, from the Mac |
+| A rerun | 23 s: nothing left to plan, the checks again, PASS | `make decommission` |
+| `make status` afterwards | Legacy server none, DMS none, front door 200 with the key and a token, weights all 100, not frozen | `make status` |
+| `make down` | 22m43s, destroying with both switches off; leftovers clean | Script timer |
+
+A whole decommission in one run, both applies from the start, is still to be timed (Phase 9.4's clean cycles).
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
