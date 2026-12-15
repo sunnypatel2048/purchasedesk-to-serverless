@@ -27,3 +27,8 @@ output "boot_association_id" {
   description = "The boot association, for reading the boot script's output."
   value       = aws_ssm_association.boot.association_id
 }
+
+output "status_alarm_arn" {
+  description = "The alarm on the server's EC2 status checks."
+  value       = aws_cloudwatch_metric_alarm.status_check.arn
+}

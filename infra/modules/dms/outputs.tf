@@ -27,3 +27,18 @@ output "lag_alarm_name" {
   description = "The CloudWatch alarm on replication lag"
   value       = aws_cloudwatch_metric_alarm.lag.alarm_name
 }
+
+output "lag_alarm_arn" {
+  description = "The CloudWatch alarm on replication lag, for the dashboard."
+  value       = aws_cloudwatch_metric_alarm.lag.arn
+}
+
+output "replication_instance_id" {
+  description = "The replication instance's identifier (the ReplicationInstanceIdentifier metric dimension)."
+  value       = aws_dms_replication_instance.this.replication_instance_id
+}
+
+output "task_id" {
+  description = "The task's resource identifier (the ReplicationTaskIdentifier metric dimension)."
+  value       = element(split(":", aws_dms_replication_task.this.replication_task_arn), 6)
+}

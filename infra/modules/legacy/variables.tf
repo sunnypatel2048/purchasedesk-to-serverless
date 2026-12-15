@@ -84,3 +84,8 @@ variable "boot_timeout_seconds" {
   type        = number
   default     = 1800
 }
+
+variable "alerts_topic_arn" {
+  description = "The SNS topic alarms notify (bootstrap layer)."
+  type        = string
+}

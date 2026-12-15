@@ -42,3 +42,13 @@ output "idempotency_table_name" {
   description = "The DynamoDB table of order creation's idempotency keys."
   value       = aws_dynamodb_table.idempotency.name
 }
+
+output "api_id" {
+  description = "The HTTP API's id (the ApiId metric dimension)."
+  value       = aws_apigatewayv2_api.this.id
+}
+
+output "functions" {
+  description = "Every function's name, by its short name (suppliers-read, orders-read, orders-write, export)."
+  value       = { for name, f in aws_lambda_function.this : name => f.function_name }
+}

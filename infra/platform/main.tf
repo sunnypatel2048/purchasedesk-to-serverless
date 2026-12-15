@@ -85,6 +85,7 @@ module "legacy" {
   release_files          = { for name, file in jsondecode(data.aws_s3_object.legacy_manifest[0].body).files : name => file.sha256 }
   api_key_parameter      = var.legacy_api_key_parameter
   dms_password_parameter = var.legacy_dms_password_parameter
+  alerts_topic_arn       = data.aws_sns_topic.alerts.arn
 
   # The endpoints must exist before the server boots, and on destroy the server goes first.
   depends_on = [module.network]
@@ -176,4 +177,30 @@ module "dms" {
   target_server_name   = module.database.endpoint
   target_database_name = module.database.database_name
   alerts_topic_arn     = data.aws_sns_topic.alerts.arn
+}
+
+# ---------------------------------------------------------------- alarms and the dashboard (ADR-0017)
+
+# With the new side: the alarms watch the front door, the API and the functions. The legacy side's widgets go with it
+# at decommission, which changes the dashboard in place.
+module "observability" {
+  source = "../modules/observability"
+  count  = var.app_enabled ? 1 : 0
+
+  name             = var.project
+  region           = var.region
+  alerts_topic_arn = data.aws_sns_topic.alerts.arn
+
+  distribution_id             = module.edge[0].distribution_id
+  api_id                      = module.serverless[0].api_id
+  functions                   = module.serverless[0].functions
+  database_cluster_identifier = module.database.cluster_identifier
+  idempotency_table_name      = module.serverless[0].idempotency_table_name
+
+  legacy_enabled      = var.legacy_enabled
+  legacy_instance_id  = try(module.legacy[0].instance_id, "")
+  replication_enabled = var.legacy_enabled && var.replication_enabled
+  dms_instance_id     = try(module.dms[0].replication_instance_id, "")
+  dms_task_id         = try(module.dms[0].task_id, "")
+  legacy_alarm_arns   = concat(try([module.legacy[0].status_alarm_arn], []), try([module.dms[0].lag_alarm_arn], []))
 }
