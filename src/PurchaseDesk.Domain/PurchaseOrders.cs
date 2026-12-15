@@ -81,6 +81,7 @@ public sealed class PurchaseOrderQueries(NpgsqlDataSource dataSource)
 
     public async Task<PurchaseOrder?> GetAsync(int id, CancellationToken cancellationToken = default)
     {
+        using var trace = DatabaseTrace.Begin("order get");
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var results = await connection.QueryMultipleAsync(
             new CommandDefinition(GetSql, new { id }, cancellationToken: cancellationToken));
@@ -126,6 +127,7 @@ public sealed class PurchaseOrderQueries(NpgsqlDataSource dataSource)
             request.SupplierId, request.Status, request.From, request.To, request.Pattern,
             request.Offset, request.PageSize,
         };
+        using var trace = DatabaseTrace.Begin("orders search");
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var results = await connection.QueryMultipleAsync(
             new CommandDefinition(sql, parameters, cancellationToken: cancellationToken));

@@ -48,6 +48,7 @@ public sealed class SupplierQueries(NpgsqlDataSource dataSource)
 
     public async Task<IReadOnlyList<SupplierSummary>> ListActiveAsync(CancellationToken cancellationToken = default)
     {
+        using var trace = DatabaseTrace.Begin("suppliers list");
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var rows = await connection.QueryAsync<SupplierSummary>(
             new CommandDefinition(ListSql, cancellationToken: cancellationToken));
@@ -56,6 +57,7 @@ public sealed class SupplierQueries(NpgsqlDataSource dataSource)
 
     public async Task<Supplier?> GetAsync(int id, CancellationToken cancellationToken = default)
     {
+        using var trace = DatabaseTrace.Begin("supplier get");
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         return await connection.QuerySingleOrDefaultAsync<Supplier>(
             new CommandDefinition(GetSql, new { id }, cancellationToken: cancellationToken));

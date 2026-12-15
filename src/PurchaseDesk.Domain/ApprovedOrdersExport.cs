@@ -78,6 +78,7 @@ public static class ApprovedOrdersExport
         NpgsqlDataSource dataSource, DateOnly day, CancellationToken cancellationToken = default)
     {
         var from = day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified); // a timestamp without time zone
+        using var trace = DatabaseTrace.Begin("export read");
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var rows = (await connection.QueryAsync<ApprovedOrderLine>(new CommandDefinition(
             Sql, new { from, to = from.AddDays(1) }, commandTimeout: 120, cancellationToken: cancellationToken))).AsList();

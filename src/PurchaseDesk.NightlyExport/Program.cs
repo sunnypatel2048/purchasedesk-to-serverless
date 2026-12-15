@@ -4,6 +4,8 @@ using Amazon.S3;
 using PurchaseDesk.Hosting;
 using PurchaseDesk.NightlyExport;
 
+Observability.EnableTracing(); // before the S3 client, so its calls are traced
+
 // The same database settings as the read functions (ADR-0015): user from the connection string, IAM token sign-in.
 var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__PurchaseDesk")
     ?? throw new InvalidOperationException("ConnectionStrings__PurchaseDesk is not set.");
