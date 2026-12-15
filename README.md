@@ -62,6 +62,7 @@ make rollback  # every route back to legacy, timed until the front door answers 
 make cutover   # the write cutover, once every read route is at 100: freeze, drain, verify, writes to new
 make cutover-load # the same under k6 load: failed requests, the freeze as k6 saw it, every order counted
 make cutover-load ABORT=1 # the abort rehearsal: undone just before the switch, every order counted on SQL Server
+make decommission # after the cutover: the Windows server, DMS and the legacy origin removed; new answers everything
 make shift-load   # every read route to 10%, 50% and 100% under k6 load: failed requests and latency per side
 make export-check # the nightly export from S3 against the legacy program's CSV, byte for byte, day by day
 make status    # what is running and roughly what it costs (about $0.13 an hour, plus Aurora while awake)
@@ -96,6 +97,14 @@ stopped, sequences reset) and is then undone, under the same load: no write may 
 exactly the orders k6 was answered for, and afterwards everything is as before the cutover, with Aurora equal to SQL
 Server again. `make cutover-test` runs the cutover's steps, refusals and undo against
 fake AWS commands, and checks that analysis on fixture files, in seconds.
+
+`make decommission` ends the migration: the same Terraform with `legacy_enabled` and `replication_enabled` false
+([ADR-0007](docs/adr/0007-terraform-three-layers.md)). It runs only once the cutover is done (every route at 100, no
+freeze, DMS stopped), and checks the plan before applying it: it may delete only the legacy server, DMS, the VPC
+origin and the Systems Manager endpoints, and change only the distribution and its router. The front door keeps its
+URL and KeyValueStore, with API Gateway as its only origin. Afterwards every request through it must be answered by
+new, even one forced to legacy, and the legacy API key alone gets 401. `make up` then refuses until `make down`, and
+`make down` destroys what is left. `make decommission-test` checks all this against fake AWS commands, in seconds.
 
 ## License
 

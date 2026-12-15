@@ -17,6 +17,10 @@ account="$(aws sts get-caller-identity --query Account --output text 2>/dev/null
   || fail "No AWS credentials. Run: aws sso login --profile <profile>, with AWS_PROFILE set."
 [[ -f "$ROOT/infra/bootstrap/backend.hcl" ]] \
   || fail "infra/bootstrap/backend.hcl is missing (see infra/bootstrap/README.md)."
+# After make decommission Aurora holds the only current data. An apply with the switches on would rebuild the legacy
+# server from its seed data and start DMS loading that into Aurora.
+tf_init
+! legacy_retired || fail "The platform is decommissioned (make decommission). A new cycle starts from nothing: make down first."
 for parameter in "$API_KEY_PARAMETER" "$DMS_PASSWORD_PARAMETER" "$DMS_AURORA_PASSWORD_PARAMETER" "$OVERRIDE_PARAMETER"; do
   [[ "$(aws ssm describe-parameters --region "$REGION" --parameter-filters "Key=Name,Option=Equals,Values=$parameter" \
     --query 'length(Parameters)' --output text)" == "1" ]] \

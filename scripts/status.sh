@@ -55,6 +55,8 @@ if [[ -n "$instances" ]]; then
     fi
   done <<<"$instances"
   printf '  release: %s\n' "$(tf_output legacy_release_commit)"
+elif legacy_retired; then
+  printf '  none: decommissioned (make decommission)\n'
 else
   printf '  none (the network may still be there: see make leftovers)\n'
 fi
@@ -62,9 +64,11 @@ fi
 printf '\nFront door\n'
 url="$(tf_output front_door_url)"
 if [[ -n "$url" ]]; then
-  # shellcheck disable=SC2016 # expanded by the inner shell, which has API_KEY_HEADER
-  code="$(with_api_key bash -c 'curl -s -o /dev/null -w "%{http_code}" --max-time 20 -H @"$API_KEY_HEADER" "$0/api/suppliers"' "$url")"
-  printf '  %s   GET /api/suppliers with the key: %s\n' "$url" "${code:-no answer}"
+  # Both credentials: the legacy app reads the key, the new functions the token (the only one after a decommission).
+  # shellcheck disable=SC2016 # expanded by the inner shell, which has API_KEY_HEADER and TOKEN_HEADER
+  code="$(with_api_key with_token bash -c 'curl -s -o /dev/null -w "%{http_code}" --max-time 35 -H @"$API_KEY_HEADER" \
+    -H @"$TOKEN_HEADER" "$0/api/suppliers"' "$url")"
+  printf '  %s   GET /api/suppliers with the key and a token: %s\n' "$url" "${code:-no answer}"
   kvs="$(tf_output front_door_key_value_store_arn)"
   if [[ -n "$kvs" ]]; then
     printf '  KeyValueStore (weight 0 = all legacy, 100 = all new):\n'

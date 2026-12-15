@@ -11,12 +11,13 @@ import { fileURLToPath } from 'node:url';
 
 const TEMPLATE = readFileSync(fileURLToPath(new URL('../router.js.tftpl', import.meta.url)), 'utf8');
 
-function render(newOriginEnabled) {
-  return TEMPLATE.replaceAll('${kvs_id}', 'test-kvs').replaceAll('${new_origin_enabled}', String(newOriginEnabled));
+function render(newOriginEnabled, legacyOriginEnabled = true) {
+  return TEMPLATE.replaceAll('${kvs_id}', 'test-kvs').replaceAll('${new_origin_enabled}', String(newOriginEnabled))
+    .replaceAll('${legacy_origin_enabled}', String(legacyOriginEnabled));
 }
 
 // Builds the function with a stub `cf`; returns a call helper and what the function did.
-function load({ store = {}, newOriginEnabled = false } = {}) {
+function load({ store = {}, newOriginEnabled = false, legacyOriginEnabled = true } = {}) {
   const reads = [];
   let selected = null;
   const cf = {
@@ -32,7 +33,7 @@ function load({ store = {}, newOriginEnabled = false } = {}) {
     },
     selectRequestOriginById: (id) => { selected = id; },
   };
-  const code = render(newOriginEnabled).replace("import cf from 'cloudfront';", '');
+  const code = render(newOriginEnabled, legacyOriginEnabled).replace("import cf from 'cloudfront';", '');
   const { handler, bucket } = new Function('cf', `${code}\nreturn { handler, bucket };`)(cf);
 
   async function call(method, uri, headers = {}, ip = '203.0.113.7') {
@@ -165,6 +166,28 @@ test('the override headers never reach an origin, whether the token is right or 
 test('the override cannot reach the new origin before it exists', async () => {
   const { call } = load({ store: { 'override-token': 's3cret' }, newOriginEnabled: false });
   assert.equal((await call('GET', '/api/suppliers', { 'X-Force-Origin': 'new', 'X-Override-Token': 's3cret' })).selected, 'legacy');
+});
+
+test('without the legacy origin every request goes to new, whatever the weight, path or override', async () => {
+  const store = { 'override-token': 's3cret', 'weight:GET:/api/suppliers': '0', 'weight:POST:/api/purchase-orders': '0' };
+  const { call } = load({ store, newOriginEnabled: true, legacyOriginEnabled: false });
+  for (const [method, uri, headers] of [
+    ['GET', '/api/suppliers', { 'X-Client-Id': 'c-1' }],
+    ['POST', '/api/purchase-orders', {}],
+    ['GET', '/api/unknown', {}],
+    ['GET', '/api/suppliers', { 'X-Force-Origin': 'legacy', 'X-Override-Token': 's3cret' }],
+  ]) {
+    const r = await call(method, uri, headers);
+    assert.equal(r.selected, 'new', `${method} ${uri}`);
+    assert.equal(r.reads.filter((k) => k.startsWith('weight:')).length, 0, `${method} ${uri}: no weight read`);
+  }
+});
+
+test('without the legacy origin the write freeze still answers writes 503', async () => {
+  const { call } = load({ store: { 'writes-frozen': 'true' }, newOriginEnabled: true, legacyOriginEnabled: false });
+  const write = await call('POST', '/api/purchase-orders');
+  assert.equal(write.result.statusCode, 503);
+  assert.equal((await call('GET', '/api/suppliers')).selected, 'new');
 });
 
 test('the code obeys the CloudFront runtime rules checked here', () => {

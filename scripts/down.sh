@@ -23,10 +23,16 @@ if [[ -n "$(tf_output dms_task_arn)" ]]; then
 fi
 
 step "Terraform: destroy the platform (about 22 minutes: Lambda releases the functions' network interfaces last)"
+# After make decommission the destroy uses the same switches, so its plan matches the state.
+vars=()
+if legacy_retired; then
+  vars=("${TF_DECOMMISSIONED[@]}")
+  note "decommissioned: destroying with legacy_enabled and replication_enabled false"
+fi
 if [[ -z "$("${TF_PLATFORM[@]}" state list 2>/dev/null)" ]]; then
   note "the platform state is empty: nothing to destroy"
 else
-  "${TF_PLATFORM[@]}" destroy -auto-approve -input=false
+  "${TF_PLATFORM[@]}" destroy -auto-approve -input=false ${vars[@]+"${vars[@]}"}
 fi
 tf_done=$(elapsed)
 

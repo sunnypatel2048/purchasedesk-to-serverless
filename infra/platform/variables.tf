@@ -25,7 +25,7 @@ variable "availability_zone_ids" {
 
 # ---------------------------------------------------------------- legacy server (ADR-0012)
 
-# Decommissioning (ADR-0007) is an apply with this set to false.
+# Decommissioning (ADR-0007, make decommission) is an apply with this and replication_enabled set to false.
 variable "legacy_enabled" {
   description = "Run the legacy Windows server."
   type        = bool

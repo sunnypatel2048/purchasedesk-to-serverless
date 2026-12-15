@@ -21,10 +21,11 @@ module "network" {
   vpc_cidr              = var.vpc_cidr
   availability_zone_ids = var.availability_zone_ids
 
-  # Phase 4 needs only what the legacy server uses: S3 for the release, Systems Manager for administration,
-  # Parameter Store and the boot association. SSM Agent 3.3.40+ needs no ec2messages endpoint (ADR-0011).
+  # S3 and DynamoDB for the functions and the legacy server's release. Systems Manager (administration, Parameter
+  # Store, the boot association) only while the legacy server exists: make decommission removes them with it. SSM
+  # Agent 3.3.40+ needs no ec2messages endpoint (ADR-0011).
   gateway_endpoints   = ["s3", "dynamodb"]
-  interface_endpoints = ["ssm", "ssmmessages"]
+  interface_endpoints = var.legacy_enabled ? ["ssm", "ssmmessages"] : []
 }
 
 # ---------------------------------------------------------------- the target database (ADR-0005)
@@ -91,7 +92,7 @@ module "legacy" {
 
 # ---------------------------------------------------------------- the front door (ADR-0004)
 
-# Legacy is the only origin until Phase 6 adds API Gateway, so the front door exists while the legacy server does.
+# Defined below the new read path, whose API is its second origin. It exists while either side does.
 # ---------------------------------------------------------------- new read path (ADR-0006, ADR-0015)
 
 # The release to deploy, as for legacy: the newest unless app_release_commit pins one.
@@ -144,15 +145,17 @@ module "serverless" {
   client_id    = data.aws_ssm_parameter.auth["client_id"].value
 }
 
+# The front door outlives the legacy server: make decommission removes only its legacy origin.
 module "edge" {
   source = "../modules/edge"
-  count  = var.legacy_enabled ? 1 : 0
+  count  = var.legacy_enabled || var.app_enabled ? 1 : 0
 
-  name                = var.project
-  legacy_instance_arn = module.legacy[0].instance_arn
-  legacy_private_dns  = module.legacy[0].private_dns
-  new_origin_enabled  = var.app_enabled
-  new_origin_domain   = try(module.serverless[0].api_domain, "")
+  name                  = var.project
+  legacy_origin_enabled = var.legacy_enabled
+  legacy_instance_arn   = try(module.legacy[0].instance_arn, "")
+  legacy_private_dns    = try(module.legacy[0].private_dns, "")
+  new_origin_enabled    = var.app_enabled
+  new_origin_domain     = try(module.serverless[0].api_domain, "")
 }
 
 # ---------------------------------------------------------------- replication: SQL Server to Aurora (ADR-0014)

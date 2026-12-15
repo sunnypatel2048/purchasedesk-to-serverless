@@ -54,6 +54,7 @@ jobs:
               - 'scripts/db-*.sh'
               - 'scripts/verify*.sh'
               - 'scripts/cutover*.sh'
+              - 'scripts/decommission*.sh'
               - 'scripts/lib.sh'
               - 'scripts/sql/**'
               - 'legacy/database/0[013]-*.sql'
@@ -99,6 +100,9 @@ jobs:
 
       - name: The write cutover's steps, refusals and undo, against fake AWS commands (same as make cutover-test)
         run: make cutover-test
+
+      - name: The decommission's refusals, plan check and checks, against fake AWS commands (same as make decommission-test)
+        run: make decommission-test
 
       - name: Validate every layer (no backend, no AWS)
         run: |
