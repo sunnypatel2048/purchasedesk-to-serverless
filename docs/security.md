@@ -178,4 +178,6 @@ instead. Each later phase adds to this file.
 - The alerts SNS topic is not KMS-encrypted: CloudWatch alarms cannot publish to a topic using the AWS-managed
   `aws/sns` key. Alarm messages contain nothing sensitive.
 - The legacy app's shared API key and secrets in `Web.config` are legacy traits by design; committed values are
-  placeholders only. They are retired by the migration.
+  placeholders only. `make decommission` retires them: with the legacy origin gone nothing accepts the key, which it
+  checks (the key alone gets 401), and Aurora's `dms` role loses its login. The parameters stay in Parameter Store,
+  because the next session's `make up` rebuilds the legacy server from them.

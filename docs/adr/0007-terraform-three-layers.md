@@ -17,7 +17,7 @@ used two layers with separate state, and its lifecycle scripts carry over.
 | `platform` | Created by `make up`, destroyed by `make down` | Network, legacy server, Aurora, DMS, functions, API, Cognito, front door, dashboard, alarms |
 
 The platform layer has two switches, `legacy_enabled` and `replication_enabled`. Decommissioning is an apply with
-both set to false. Traffic weights live in the KeyValueStore, outside Terraform (ADR-0004). Application secrets
+both set to false (`make decommission`); the front door stays, with API Gateway as its only origin. Traffic weights live in the KeyValueStore, outside Terraform (ADR-0004). Application secrets
 are never managed by Terraform, because it would copy them into state.
 
 ## Consequences
