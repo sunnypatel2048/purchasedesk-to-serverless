@@ -339,6 +339,64 @@ done. Lifting the freeze took 38 to 39 s to reach the nearest edge. Run 1 met th
 | The slowest request | One order search on new took 29 s in run 1, and still passed its check. No Lambda call took over 2.1 s, so the time was spent between the Mac and API Gateway | k6's maximum, and Lambda's `Duration` maximum per minute |
 | `make down` | 23m34s after run 1, 22m51s after run 2; leftovers clean both times | Script timers |
 
+## Phase 8.6: aborting the cutover before the switch (2026-12-14)
+
+`make cutover-load ABORT=1` from a fresh `make up`, with every read route at 100% first. App release `49bbe33`,
+deployed from `539d6cb`. The load was the same as Phase 8.5: k6 from a Mac at 10 requests a second for 10 minutes,
+with the cutover starting 2 minutes in. The cutover ran to the last moment before the switch (DMS stopped, sequences
+reset), then undid itself. Each order k6 created carried the run's tag in `Notes`, and was then looked up on SQL
+Server, the system of record again.
+
+| What | Result | How |
+|---|---|---|
+| Freeze: from `writes-frozen=true` to `writes-frozen=false` | 240 s | `make cutover ABORT=1` |
+| ...of which from the abort to the freeze lifted | 92 s | The same |
+| Writes refused, as k6 saw them | 246 s | First to last 503 |
+| Writes unavailable, as k6 saw them | 272 s | First refusal to the first write legacy accepted after its writes were restored |
+| Requests | 6,486, 0 failed checks | k6 |
+| Writes | 1,365: 970 on legacy, 345 refused by the front door (503), 50 refused by legacy (500), **0 on new** | k6's write log |
+| Refusals outside their windows | 0 | Each 503 between the freeze and 90 s after the freeze was lifted; each 500 between the deny and the thaw |
+| Orders acknowledged (201) and on SQL Server | 485 and 485 | The tag in `Notes`, read through Systems Manager 500 rows at a time |
+| Lost, unacknowledged, duplicated, wrong status | 0, 0, 0, 0 | Status checked against the last decision k6 was answered 200 for |
+| Afterwards | Write weights 0, not frozen, legacy open, DMS running; one heartbeat in 0.48 s; `make verify` 4 of 4 tables equal, DMS validation clean | `make cutover-load ABORT=1` |
+| Legacy p50 / p95; new (reads) p50 / p95 | 29 / 44 ms; 46 / 91 ms | k6, from the Mac |
+
+Where the freeze went, in seconds from `writes-frozen=true`:
+
+| Step | Seconds |
+|---|---|
+| Legacy's two write procedures denied | 7 |
+| The nearest edge answers writes 503 | 33 |
+| Write weights at 100 (still frozen) | 34 |
+| Drained | 42 |
+| `make verify` passed | 91 |
+| DMS stopped | 147 |
+| Sequences reset; the abort | 148 |
+| DMS resuming, write weights back to 0, legacy's writes restored | 156 |
+| `writes-frozen=false`, once the weights at 0 had 90 s | 240 |
+| k6's first write accepted by legacy | 276 |
+| k6's last 503 | 282 |
+
+The abort itself costs the 90 s that the write weights at 0 need to reach every edge server, plus 36 s here for
+the lifted freeze to reach the nearest edge. Lifting the freeze sooner would let an edge that still has the weights
+at 100 send a write to new, into Aurora, where SQL Server would never see it.
+
+The run's own verdict was FAIL, from a bug in the check made afterwards, not in the abort: the check matched the
+weights with `(0|)`, an empty alternative that macOS's regex library rejects, so `0,0,0` did not match. Every value
+it printed was as expected (above). The fix is in the same change as these figures.
+
+**A retry after the abort.** A plain `make cutover` straight afterwards, on the same platform:
+
+| What | Result | How |
+|---|---|---|
+| Freeze | 173 s (target under 180 s) | `make cutover` |
+| `make verify` | 4 of 4 tables equal: 2,485 orders (the 2,000 copied and the run's 485), 8,594 lines, 4,452 audit rows | Inside `make cutover` |
+| Sequences | Each moved past the highest id again, including the rows legacy wrote after the abort | Inside `make cutover` |
+| Test order | PO-002486, created on new and read back | Inside `make cutover` |
+
+`make up` took 17m52s, and the reads reached 100% at the edge in 55 s. `make down` took 22m53s; leftovers clean. The lag median after `make up` was -0.113 s:
+the two servers' clocks differed by more than the lag itself.
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |

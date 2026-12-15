@@ -247,7 +247,7 @@ SQL
   dms_now="$(aws dms describe-replication-tasks --region "$REGION" \
     --filters Name=replication-task-arn,Values="$TASK_ARN" --query 'ReplicationTasks[0].Status' --output text)" \
     || dms_now="unknown"
-  [[ "$writes_now" =~ ^(0|),(0|),(0|)$ && "$frozen_now" == "false" && "$legacy_now" == "open" \
+  [[ "$writes_now" =~ ^(0)?,(0)?,(0)?$ && "$frozen_now" == "false" && "$legacy_now" == "open" \
     && "$dms_now" == "running" ]] || after=FAIL
   verify=skipped
   if [[ "$dms_now" == "running" ]]; then
