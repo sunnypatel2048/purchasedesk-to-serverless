@@ -16,6 +16,20 @@ variable "legacy_origin_enabled" {
   }
 }
 
+# Off: the distribution and the router stop using the legacy origin while the VPC origin still exists. The first
+# step of make decommission: CloudFront refuses to delete a VPC origin a distribution uses, and Terraform would
+# delete it before updating the distribution, so the distribution lets go of it in an apply of its own first.
+variable "legacy_origin_attached" {
+  description = "Whether the distribution and the router use the legacy origin (when legacy_origin_enabled)."
+  type        = bool
+  default     = true
+
+  validation {
+    condition     = var.legacy_origin_attached || var.new_origin_enabled
+    error_message = "Detaching the legacy origin needs the new origin."
+  }
+}
+
 variable "legacy_instance_arn" {
   description = "The legacy server: the VPC origin's target, when legacy_origin_enabled."
   type        = string
