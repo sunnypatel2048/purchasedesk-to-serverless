@@ -1,5 +1,4 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
-# Later phases add up, down, status, migrate and the rest.
 
 .PHONY: help up down status load db-migrate db-test verify verify-test lag parity coldstart shift rollback cutover cutover-load cutover-test decommission decommission-test migrate migrate-test shift-load export-check dev-db dev-db-down app-test package-app run-suppliers run-orders run-orders-write lint-infra test-edge leftovers ruleset image secrets
 

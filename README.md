@@ -55,6 +55,7 @@ AWS account: the bootstrap layer ([`infra/bootstrap`](infra/bootstrap)), `make i
 
 ```bash
 make up        # about 13 minutes; ends with the legacy app answering over HTTPS through CloudFront
+make migrate   # the whole migration under k6 load: the checks, reads, writes, then decommission (about 45 minutes)
 make parity    # every read golden request through the front door to legacy and to new, compared
 make coldstart # cold starts of the new functions, as Lambda reports them
 make shift ROUTE=orders-get PCT=10   # send 10% of clients to new on one read route (ROUTE=reads: all four)
@@ -112,6 +113,13 @@ endpoints. The front door keeps its URL and KeyValueStore, with API Gateway as i
 request through it must be answered by new, even one forced to legacy, and the legacy API key alone gets 401.
 `make up` then refuses until `make down`, and `make down` destroys what is left. `make decommission-test` checks
 all this against fake AWS commands, in seconds.
+
+`make migrate` runs the whole migration as one command after a fresh `make up`. First come `make parity` and
+`make export-check`, as gates while nothing has moved. Then `make shift-load` and `make cutover-load` run, each under
+its own k6 run. Last, `make decommission` runs with k6 going through it: every request must be answered, and by new.
+It stops at the first stage that fails and says what to do next; a rerun starts at the first stage not done.
+Afterwards no project alarm may have gone into ALARM during the run, and it reports Aurora's highest capacity and its
+minutes at the maximum. `make migrate-test` checks the order, reruns and refusals against fake stages, in seconds.
 
 ## License
 
