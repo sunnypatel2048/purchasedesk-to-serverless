@@ -81,10 +81,11 @@ resource "aws_cloudwatch_metric_alarm" "api_5xx" {
   alarm_actions = local.alarm_actions
 }
 
-# Any throttled invocation, summed over the functions: the account's concurrency quota is 10.
+# Any throttled invocation, summed over the functions: the account's concurrency quota is far above this load, so a
+# throttle is never normal.
 resource "aws_cloudwatch_metric_alarm" "throttles" {
   alarm_name          = "${var.name}-function-throttles"
-  alarm_description   = "Functions: an invocation was throttled (account concurrency quota 10; ADR-0017)"
+  alarm_description   = "Functions: an invocation was throttled (ADR-0017)"
   evaluation_periods  = 1
   threshold           = 0
   comparison_operator = "GreaterThanThreshold"
@@ -195,7 +196,7 @@ locals {
     ],
     [
       merge(local.series, {
-        title   = "Functions: concurrent executions (account quota 10)"
+        title   = "Functions: concurrent executions"
         stat    = "Maximum"
         metrics = local.per_function["ConcurrentExecutions"]
       }),
