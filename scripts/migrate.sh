@@ -9,6 +9,10 @@
 #   3. make shift-load      every read route to 10%, 50%, then 100%, under k6
 #   4. make cutover-load    the write cutover under k6, and every acknowledged order counted in Aurora
 #   5. make decommission    under k6 too: every request answered while the legacy side is removed
+# Then, whether or not a stage failed:
+#   6. alarms and Aurora    no project alarm may have gone into ALARM since the run started (a normal migration keeps
+#                           them quiet, ADR-0017); Aurora's highest capacity and the minutes it spent at its maximum
+#                           are reported, not judged
 # Each loaded stage runs its own k6, so there are a few seconds to a minute without load between them (make
 # cutover-load's analysis needs a k6 run of its own). Each stage's output is shown in full and its RESULT line
 # repeated in the summary, ending with one RESULT migrate line.
@@ -82,6 +86,8 @@ fi
 [[ "$retired" == yes ]] || docker info >/dev/null 2>&1 || fail "Docker is not running (k6 runs in a container)."
 
 # ---------------------------------------------------------------- the stages
+
+run_started=$(date +%s)
 
 summary=()   # one line per stage: name, outcome, time, RESULT line
 failed_stage=""
@@ -161,6 +167,43 @@ run_stages() {
 }
 run_stages || true
 
+# ---------------------------------------------------------------- alarms and Aurora
+
+step "6. Alarms and Aurora capacity during this run"
+# Every state change to ALARM since the run started, including alarms the decommission has since deleted.
+alarms_fired=unknown
+if fired="$(aws cloudwatch describe-alarm-history --region "$REGION" --history-item-type StateUpdate \
+  --start-date "$run_started" \
+  --query "AlarmHistoryItems[?starts_with(AlarmName, '$PROJECT-') && contains(HistorySummary, 'to ALARM')].[Timestamp,AlarmName]" \
+  --output text)"; then
+  fired="$(grep -v '^None$' <<<"$fired" | sed '/^[[:space:]]*$/d' || true)"
+  alarms_fired=0
+  if [[ -n "$fired" ]]; then
+    alarms_fired="$(wc -l <<<"$fired" | tr -d ' ')"
+    while IFS=$'\t' read -r at name; do note "ALARM: $name at $at"; done <<<"$fired"
+  fi
+else
+  note "ERROR: could not read the alarm history"
+fi
+note "alarms that went into ALARM: $alarms_fired"
+echo "RESULT migrate-alarms fired=$alarms_fired status=$([[ "$alarms_fired" == 0 ]] && echo PASS || echo FAIL)"
+
+# Aurora's capacity a minute at a time: the evidence for its maximum (2 ACU since Phase 5).
+cluster="$(tf_output database_cluster_arn)"
+cluster="${cluster##*:}"
+cap="$(aws rds describe-db-clusters --region "$REGION" --db-cluster-identifier "$cluster" \
+  --query 'DBClusters[0].ServerlessV2ScalingConfiguration.MaxCapacity' --output text 2>/dev/null)" || cap=""
+acu="$(aws cloudwatch get-metric-statistics --region "$REGION" --namespace AWS/RDS \
+  --metric-name ServerlessDatabaseCapacity --dimensions Name=DBClusterIdentifier,Value="$cluster" \
+  --start-time "$run_started" --end-time "$(date +%s)" --period 60 --statistics Maximum \
+  --query 'Datapoints[].Maximum' --output text 2>/dev/null)" || acu=""
+read -r aurora_max aurora_cap aurora_at_cap < <(awk -v cap="$cap" '
+  BEGIN { c = (cap ~ /^[0-9.]+$/) ? cap + 0 : 0 }
+  { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+$/) { n++; if ($i + 0 > m) m = $i + 0; if (c > 0 && $i + 0 >= c) at++ } }
+  END { printf "%s %s %d\n", n ? sprintf("%g", m) : "none", c ? sprintf("%g", c) : "unknown", at }' <<<"$acu")
+note "Aurora: highest $aurora_max ACU, maximum $aurora_cap; minutes at the maximum: $aurora_at_cap"
+echo "RESULT migrate-aurora max_acu=$aurora_max cap_acu=$aurora_cap minutes_at_cap=$aurora_at_cap"
+
 # ---------------------------------------------------------------- summary
 
 step "Summary"
@@ -170,16 +213,20 @@ skipped=0
 for line in "${summary[@]}"; do
   if [[ "$line" == *" skipped "* ]]; then skipped=$((skipped + 1)); else ran=$((ran + 1)); fi
 done
+checks="alarms_fired=$alarms_fired aurora_max_acu=$aurora_max aurora_minutes_at_cap=$aurora_at_cap"
+[[ -n "$failed_stage" || "$alarms_fired" == 0 ]] || failed_stage=alarms
 if [[ -n "$failed_stage" ]]; then
-  echo "RESULT migrate first=$first ran=$ran skipped=$skipped failed=$failed_stage status=FAIL"
+  echo "RESULT migrate first=$first ran=$ran skipped=$skipped $checks failed=$failed_stage status=FAIL"
   case "$failed_stage" in
     parity|export-check) note "Nothing has moved: every route is still at legacy. Fix the difference, then make migrate." ;;
     shift-load) note "make status shows the read weights; make rollback returns every route to legacy, then make migrate." ;;
     cutover-load) note "If the cutover switched, writes are on new and make migrate goes on with the decommission;" \
       "if it stopped before the switch, make rollback, then make migrate." ;;
     decommission) note "There is no going back now: make migrate again finishes the decommission (safe to rerun)." ;;
+    alarms) note "Every stage passed, but an alarm fired (above): a normal migration keeps them quiet (ADR-0017)." \
+      "Its history: aws cloudwatch describe-alarm-history --alarm-name <name>." ;;
   esac
-  fail "make migrate stopped at $failed_stage (its full output is above, and in its own log in logs/)."
+  fail "make migrate failed at $failed_stage (its full output is above, and in its own log in logs/)."
 fi
-echo "RESULT migrate first=$first ran=$ran skipped=$skipped status=PASS"
+echo "RESULT migrate first=$first ran=$ran skipped=$skipped $checks status=PASS"
 echo "================ make migrate: done in $(elapsed) ================"

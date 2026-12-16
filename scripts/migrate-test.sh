@@ -11,6 +11,8 @@
 # 4. It refuses, running nothing, when the routes are part-way, writes are frozen, Docker is not running or RATE is
 #    wrong.
 # 5. The decommission fails if k6 saw a failed request, a request reached legacy, or k6 wrote no summary.
+# 6. An alarm that went into ALARM during the run fails it, even when every stage passed, and so does an alarm
+#    history it cannot read. Aurora's highest capacity and its minutes at the maximum are reported.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -23,7 +25,8 @@ cp "$ROOT/scripts/lib.sh" "$ROOT/scripts/migrate.sh" "$work/repo/scripts/"
 # ---------------------------------------------------------------- the fakes
 # State, in $STATE: kvs (key<TAB>value lines), tfstate (addresses), events (what ran, in order).
 # FAKE_FAIL=<stage> makes that stage fail; FAKE_K6="<failed> <legacy>" sets what k6 saw during the decommission
-# (default "0 0"), and FAKE_K6=none writes no summary; FAKE_DOCKER=down stops Docker.
+# (default "0 0"), and FAKE_K6=none writes no summary; FAKE_DOCKER=down stops Docker. $STATE/alarms holds the
+# alarm history's ALARM changes (time<TAB>name), or "error" when it cannot be read; $STATE/acu the capacity a minute.
 
 cat > "$work/bin/terraform" <<'SH'
 #!/usr/bin/env bash
@@ -41,6 +44,15 @@ set -euo pipefail
 arg() { local want=$1; shift; while (( $# )); do [[ "$1" == "$want" ]] && { echo "$2"; return; }; shift; done; }
 case "$1 $2" in
   "sts get-caller-identity") echo '{}' ;;
+  "cloudwatch describe-alarm-history")
+    query="$(arg --query "$@")"
+    [[ "$query" == *"starts_with(AlarmName, 'purchasedesk-')"* && "$query" == *"'to ALARM'"* \
+      && "$(arg --history-item-type "$@")" == StateUpdate && -n "$(arg --start-date "$@")" ]] \
+      || { echo "fake aws: unexpected alarm history query: $*" >&2; exit 1; }
+    [[ "$(cat "$STATE/alarms")" != error ]] || { echo "AccessDenied" >&2; exit 254; }
+    cat "$STATE/alarms" ;;
+  "rds describe-db-clusters") echo 2.0 ;;
+  "cloudwatch get-metric-statistics") cat "$STATE/acu" ;;
   "cloudfront-keyvaluestore get-key")
     awk -F'\t' -v k="$(arg --key "$@")" '$1 == k { print $2; found = 1 } END { exit !found }' "$STATE/kvs" \
       || { echo "ResourceNotFound" >&2; exit 254; } ;;
@@ -115,6 +127,8 @@ fresh() {
   rm -rf "$work/repo/logs"
   : > "$STATE/events"
   : > "$STATE/kvs"
+  : > "$STATE/alarms"
+  printf '1.0\t2.0\t1.5\t2.0\n' > "$STATE/acu"
   for key in $READS; do printf 'weight:%s\t%s\n' "$key" "${1:-0}" >> "$STATE/kvs"; done
   if [[ "${2:-0}" != none ]]; then
     for key in $WRITES; do printf 'weight:%s\t%s\n' "$key" "${2:-0}" >> "$STATE/kvs"; done
@@ -142,7 +156,9 @@ expect "each stage's RESULT line is in the summary" \
 expect "parity's summary is its last line, not a file's" has "RESULT parity compared=12 equal=12 status=PASS"
 expect "the decommission's line comes from k6" \
   has "RESULT decommission-load requests=1000 failed=0 legacy_n=0 new_n=1000 new_p95=61 unknown_n=0 covered=yes status=PASS"
-expect "one RESULT migrate line" has "RESULT migrate first=1 ran=5 skipped=0 status=PASS"
+expect "Aurora's capacity is reported" has "RESULT migrate-aurora max_acu=2 cap_acu=2 minutes_at_cap=2"
+expect "one RESULT migrate line" \
+  has "RESULT migrate first=1 ran=5 skipped=0 alarms_fired=0 aurora_max_acu=2 aurora_minutes_at_cap=2 status=PASS"
 fresh 0 0
 RATE=20 migrate
 # shellcheck disable=SC2016 # expanded by the inner bash
@@ -166,7 +182,7 @@ echo "3. A rerun starts where the last one stopped"
 fresh 100 0
 migrate
 expect "reads at 100: stages 1 to 3 skipped" ran_exactly "cutover-load load-test decommission"
-expect "reads at 100: the summary says so" has "RESULT migrate first=4 ran=2 skipped=3 status=PASS"
+expect "reads at 100: the summary says so" has "RESULT migrate first=4 ran=2 skipped=3 alarms_fired=0"
 expect "reads at 100: skipped stages are listed" has "3  shift-load     skipped"
 fresh 100 100
 migrate
@@ -209,6 +225,30 @@ expect "a request answered by legacy fails it" has "legacy_n=2 new_n=1000 new_p9
 fresh 100 100
 FAKE_K6=none migrate
 expect "no k6 summary fails it" has "RESULT decommission-load k6=no-summary status=FAIL"
+
+echo "6. Alarms and Aurora"
+fresh 0 0
+printf '2026-12-16T21:31:40Z\tpurchasedesk-front-door-5xx\n' > "$STATE/alarms"
+migrate
+expect "an alarm that fired fails the run" [ "$status" = 1 ]
+expect "the alarm is named" has "ALARM: purchasedesk-front-door-5xx at 2026-12-16T21:31:40Z"
+expect "the summary says why" has "alarms_fired=1 aurora_max_acu=2 aurora_minutes_at_cap=2 failed=alarms status=FAIL"
+expect "every stage still ran" ran_exactly "parity export-check shift-load cutover-load load-test decommission"
+fresh 0 0
+echo error > "$STATE/alarms"
+migrate
+expect "an alarm history it cannot read fails the run" has "alarms_fired=unknown"
+expect "an alarm history it cannot read: status FAIL" has "failed=alarms status=FAIL"
+fresh 0 0
+printf '2026-12-16T21:31:40Z\tpurchasedesk-api-5xx\n' > "$STATE/alarms"
+FAKE_FAIL=parity migrate
+expect "a failed stage is still what the summary names, with the alarm counted" \
+  has "alarms_fired=1 aurora_max_acu=2 aurora_minutes_at_cap=2 failed=parity status=FAIL"
+fresh 0 0
+: > "$STATE/acu"
+migrate
+expect "no capacity datapoints: reported as none, and it still passes" \
+  has "aurora_max_acu=none aurora_minutes_at_cap=0 status=PASS"
 
 echo
 if (( failures > 0 )); then
