@@ -12,6 +12,8 @@
 # 3. The column spec covers every column of both schemas, so a column added later cannot go unchecked.
 # 4. scripts/sql/legacy-writes.sql (make cutover): frozen, the app's user cannot run the two procedures that write
 #    but can still read; thawed, it can write again. Freezing twice and thawing twice are harmless.
+# 5. DMS validation states: make verify waits for every table to be Validated; make cutover's --freeze also takes
+#    pending rows; both refuse a failed or suspended record, any other state and a missing table.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERIFY="$ROOT/scripts/verify.sh"
@@ -211,6 +213,30 @@ check_writes "thawed again: no change" open "create=50001 decide=50002 read=0" t
 if ss -d PurchaseDesk -v Action=freeze AppLogin=nobody -i /repo/scripts/sql/legacy-writes.sql >/dev/null 2>&1; then
   bad "a user that does not exist is refused"
 else ok "a user that does not exist is refused"; fi
+
+echo "5. DMS validation states"
+# states <list>: a table-statistics file, as dms_validation saves it, from "name:state:failed:suspended,..."
+states() { tr ',:' '\n\t' <<<"$1" > "$work/validation"; }
+judge() { # judge <what> <wait exit> <freeze exit>: both modes against $work/validation
+  local mode want got
+  for mode in wait freeze; do
+    if [[ "$mode" == wait ]]; then want=$2; else want=$3; fi
+    got=0; "$VERIFY" --validation "$mode" "$work/validation" || got=$?
+    if [[ "$got" == "$want" ]]; then ok "$1 ($mode)"; else bad "$1 ($mode): exit $got, expected $want"; fi
+  done
+}
+all="Suppliers:Validated:0:0,PurchaseOrders:Validated:0:0,PurchaseOrderLines:Validated:0:0,AuditLog:Validated:0:0"
+states "$all,ReplicationHeartbeat:Validated:0:0"; judge "every table Validated" 0 0
+states "${all/PurchaseOrders:Validated/PurchaseOrders:Pending records},ReplicationHeartbeat:Pending revalidation:0:0"
+judge "rows still pending" 1 0
+states "${all/AuditLog:Validated/AuditLog:Pending validation}"; judge "a table waiting for validation" 1 0
+states "${all/AuditLog:Validated:0:0/AuditLog:Pending records:1:0}"; judge "a failed record" 1 1
+states "${all/Suppliers:Validated:0:0/Suppliers:Validated:0:2}"; judge "a suspended record" 1 1
+states "${all/PurchaseOrderLines:Validated/PurchaseOrderLines:Mismatched records}"; judge "mismatched records" 1 1
+states "${all/AuditLog:Validated/AuditLog:Table error}"; judge "a table error" 1 1
+states "${all%,*}"; judge "a table missing" 1 1
+states "suppliers:Validated:0:0,purchase_orders:Validated:0:0,purchase_order_lines:Validated:0:0,audit_log:Pending records:0:0"
+judge "Aurora names count too" 1 0
 
 echo
 if (( failures )); then echo "RESULT verify-test failures=$failures status=FAIL"; exit 1; fi
