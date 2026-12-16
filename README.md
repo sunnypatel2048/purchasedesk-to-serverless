@@ -94,15 +94,15 @@ checks the migrations against PostgreSQL 17 in Docker, and `make verify-test` ch
 
 `make cutover` moves the three write routes to new in one step, with a short write freeze: the front door answers
 writes 503 and the legacy app is denied its two writing procedures on SQL Server, a heartbeat proves DMS has drained,
-`make verify` must pass, DMS stops, the PostgreSQL sequences move past the copied ids, and the freeze lifts once the
-write weights have reached every edge server. It sends one test order and prints the freeze window. A failure before
-the switch is undone; after it there is no way back to legacy. `make cutover-load` runs it two minutes into a
-10-minute k6 run: no read may fail, a write may be refused only inside the cutover's own freeze, and Aurora must then
-hold exactly the orders k6 was answered for. With `ABORT=1` the cutover runs up to the moment before the switch (DMS
-stopped, sequences reset) and is then undone, under the same load: no write may reach new, SQL Server must hold
-exactly the orders k6 was answered for, and afterwards everything is as before the cutover, with Aurora equal to SQL
-Server again. `make cutover-test` runs the cutover's steps, refusals and undo against
-fake AWS commands, and checks that analysis on fixture files, in seconds.
+`make verify --freeze` must pass (no failed DMS validation record, and the checksums equal), DMS stops, the PostgreSQL
+sequences move past the copied ids, and the freeze lifts once the write weights have reached every edge server. It
+sends one test order and prints the freeze window. A failure before the switch is undone; after it there is no way
+back to legacy. `make cutover-load` runs it two minutes into a 10-minute k6 run: no read may fail, a write may be
+refused only inside the cutover's own freeze, and Aurora must then hold exactly the orders k6 was answered for. With
+`ABORT=1` the cutover runs up to the moment before the switch (DMS stopped, sequences reset) and is then undone, under
+the same load: no write may reach new, SQL Server must hold exactly the orders k6 was answered for, and afterwards
+everything is as before the cutover, with Aurora equal to SQL Server again. `make cutover-test` runs the cutover's
+steps, refusals and undo against fake AWS commands, and checks that analysis on fixture files, in seconds.
 
 `make decommission` ends the migration: the same Terraform with `legacy_enabled` and `replication_enabled` false
 ([ADR-0007](docs/adr/0007-terraform-three-layers.md)). It runs only once the cutover is done (every route at 100, no
