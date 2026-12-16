@@ -1,7 +1,6 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
-# Later phases add up, down, status, migrate and the rest.
 
-.PHONY: help up down status load db-migrate db-test verify verify-test lag parity coldstart shift rollback cutover cutover-load cutover-test decommission decommission-test shift-load export-check dev-db dev-db-down app-test package-app run-suppliers run-orders run-orders-write lint-infra test-edge leftovers ruleset image secrets
+.PHONY: help up down status load db-migrate db-test verify verify-test lag parity coldstart shift rollback cutover cutover-load cutover-test decommission decommission-test migrate migrate-test shift-load export-check dev-db dev-db-down app-test package-app run-suppliers run-orders run-orders-write lint-infra test-edge leftovers ruleset image secrets
 
 TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
 
@@ -67,8 +66,14 @@ coldstart:  ## cold starts of the new functions: BURST=5 concurrent requests eac
 decommission:  ## remove the legacy server, DMS and the front door's legacy origin once make cutover is done; the plan is checked first, then everything must answer from new (needs make up)
 	scripts/decommission.sh
 
+migrate:  ## the whole migration under k6 load (RATE=10): parity, export check, reads to new, the write cutover, then decommission; reruns start where the last stopped (needs a fresh make up; about 45 minutes)
+	RATE="$(RATE)" scripts/migrate.sh
+
 decommission-test:  ## test make decommission's refusals, plan check and checks against fake AWS commands, in seconds (CI runs it too)
 	scripts/decommission-test.sh
+
+migrate-test:  ## test make migrate's order, reruns and refusals against fake stages and AWS commands, in seconds (CI runs it too)
+	scripts/migrate-test.sh
 
 cutover-test:  ## test make cutover's steps, refusals and undo against fake AWS commands, and make cutover-load's analysis, in seconds (CI runs it too)
 	scripts/cutover-test.sh
