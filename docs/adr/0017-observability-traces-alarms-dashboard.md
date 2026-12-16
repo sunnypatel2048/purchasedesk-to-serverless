@@ -13,7 +13,7 @@ Terraform, and alarm notifications through SNS. Some of this already existed:
 The rest has to fit four constraints:
 - The functions run in a VPC with no NAT ([ADR-0011](0011-private-network-without-nat.md)).
 - HTTP APIs and CloudFront do not send traces to X-Ray.
-- The account's Lambda concurrency quota is 10.
+- The account's Lambda concurrency quota was 10 when this was decided (raised to 1,000 on 2026-12-16).
 - The demo must run unattended through the cutover, whose write freeze answers writes 503 on purpose.
 
 ## Decision
@@ -37,7 +37,7 @@ The rest has to fit four constraints:
   |---|---|---|
   | Front door 5xx | Above 30% for 3 minutes in a row, each minute judged on its own; a minute of under 50 requests counts as fine | Writes are about a quarter of traffic, so even a freeze that refuses every write stays under 30%; an origin that is down reads near 100%. With no load, one failed request would be 20% or more |
   | New API 5xx | 5 or more in 5 minutes | The freeze's 503s come from the router, before API Gateway |
-  | Function throttles | Any, summed over the functions | The concurrency quota is 10 |
+  | Function throttles | Any, summed over the functions | Load stays far below the quota, so a throttle is never normal |
   | Export errors | Any | The nightly export |
   | Legacy server status check | Failed for 2 minutes | In the legacy module, so it goes at decommission |
 
@@ -74,6 +74,8 @@ The rest has to fit four constraints:
 - The front door alarm first averaged 10 minutes against 5%, assuming a freeze of about 140 s. The Phase 9.2 cutover
   under load fired it: freezes run 137 to 190 s, and the average covers only the minutes with data, which read 6.5%
   ([measurements](../measurements.md)). Judging each minute on its own removes both problems.
+- The throttles alarm stayed at any throttle when the quota went from 10 to 1,000. At 10 a throttle meant the quota
+  was too small (the Phase 9.2 cutover under load hit it); at 1,000 it points to a runaway or a lowered quota.
 
 ## Alternatives considered
 

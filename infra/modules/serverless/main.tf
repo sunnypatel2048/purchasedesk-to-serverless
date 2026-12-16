@@ -183,7 +183,7 @@ resource "aws_cloudwatch_log_group" "function" {
 }
 
 resource "aws_lambda_function" "this" {
-  #checkov:skip=CKV_AWS_115:No reserved concurrency: it would come out of the account's small unreserved pool; API Gateway throttling caps load
+  #checkov:skip=CKV_AWS_115:No reserved concurrency: it would come out of the account's unreserved pool; API Gateway throttling caps load
   #checkov:skip=CKV_AWS_116:Reads are invoked synchronously by API Gateway; a failed export is retried by Lambda and rerun with a date
   #checkov:skip=CKV_AWS_173:The environment holds no secrets (database host and user name); the AWS managed key encrypts it
   #checkov:skip=CKV_AWS_272:Code integrity comes from the release: immutable keys by commit and SHA-256 checked in CI (ADR-0010)
