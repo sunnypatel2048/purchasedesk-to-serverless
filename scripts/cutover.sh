@@ -17,7 +17,9 @@
 #     KeyValueStore does not promise that two keys arrive together.
 #  6. Drain: one heartbeat is inserted on SQL Server and awaited in Aurora. DMS applies changes in commit order,
 #     so every write legacy made before the deny has arrived too.
-#  7. make verify: DMS validation clean, then row counts and SHA-256 checksums equal on all four tables.
+#  7. make verify --freeze: no failed or suspended DMS validation record (rows written just before the freeze may
+#     still be pending, and waiting for them took up to a minute), then row counts and SHA-256 checksums equal on
+#     all four tables, which compare every row.
 #  8. The DMS task is stopped: Aurora is about to take writes SQL Server will never see.
 #  9. Every identity sequence moves past the highest copied id (scripts/sql/reset-sequences.sql).
 # 10. The switch: at least 90 seconds after step 5 (every edge server has a change within about 75, Phase 0.5),
@@ -193,8 +195,8 @@ SQL
   done
   echo "RESULT cutover-drain heartbeat=$heartbeat at_s=$(since "$started") status=PASS"
 
-  step "7. make verify: DMS validation, then counts and checksums"
-  "$ROOT/scripts/verify.sh" 2>&1 | sed 's/^/    /' || { note "ERROR: Aurora does not match SQL Server"; return 1; }
+  step "7. make verify --freeze: no failed DMS records, then counts and checksums"
+  "$ROOT/scripts/verify.sh" --freeze 2>&1 | sed 's/^/    /' || { note "ERROR: Aurora does not match SQL Server"; return 1; }
   echo "RESULT cutover-verify at_s=$(since "$started") status=PASS"
 
   step "8. Stop the DMS task"
