@@ -113,7 +113,7 @@ Server does not. A production migration would run reverse replication for a bake
 | Failed requests while reads shift | 0 |
 | Rollback from 50% to 0% | Under 90 seconds |
 | Write freeze | Under 3 minutes, from the freeze to the first write answered by new (set in Phase 8.4) |
-| Data at cutover | Row counts and per-table checksums match; DMS validation clean |
+| Data at cutover | Row counts and per-table checksums match; no failed or suspended DMS validation record |
 | Cost | Recorded for a legacy-only hour and a serverless-only hour |
 
 Measured values go into [measurements.md](measurements.md) on the day they are taken.

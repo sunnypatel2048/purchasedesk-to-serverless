@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # Prove that Aurora holds the same rows as SQL Server: row counts and checksums per table, and DMS's own validation.
 #
-#   make verify                          make up runs it after starting replication; make cutover will run it during
-#                                        the write freeze. Exit 1 on any difference. Uses the current AWS credentials.
+#   make verify                          make up runs it after starting replication. Exit 1 on any difference.
+#                                        Uses the current AWS credentials.
+#   scripts/verify.sh --freeze           make cutover runs it during the write freeze: DMS may still be validating the
+#                                        last rows written (it waits on replication latency), so this does not wait
+#                                        for every table to be Validated; any failed or suspended record still fails
+#                                        it, and the checksums, which compare every row, decide
 #   scripts/verify.sh --sql sqlserver    print the checksum query for one side (make verify-test runs both in Docker)
 #   scripts/verify.sh --sql postgres
 #   scripts/verify.sh --compare <sqlserver file> <postgres file>
 #                                        compare two sets of query results (make verify-test uses it too)
 #   scripts/verify.sh --spec             print the column spec
+#   scripts/verify.sh --validation <wait|freeze> <file>
+#                                        judge saved DMS table states (make verify-test uses it)
 #
 # CHECKSUM_AGG and md5 cannot be compared across engines, so this script defines one canonical text per row and each
 # database hashes the same bytes: every column in a fixed format, a "v" before each value and "n" for NULL (so NULL
@@ -143,21 +149,29 @@ compare() {
 
 # ---------------------------------------------------------------- against AWS
 
-# 0 when every table DMS copies (the lag probe's heartbeat too) is Validated, with nothing failed or suspended, and
-# every table in the spec is among them. Leaves the table states in $tmp/validation.
-dms_validation() {
-  aws dms describe-table-statistics --region "$REGION" --replication-task-arn "$TASK_ARN" \
-    --query 'TableStatistics[].[TableName, ValidationState, ValidationFailedRecords, ValidationSuspendedRecords]' \
-    --output text | sort > "$tmp/validation"
-  # A table counts as seen under its SQL Server name or its Aurora name.
-  awk -F'\t' -v want="$(spec | awk '{ printf "%s:%s ", $2, $1 }')" '
-    { if ($2 != "Validated" || $3 != 0 || $4 != 0) bad = 1; seen[$1] = 1 }
+# validation <wait|freeze> <file>: judge DMS's table states, "name<TAB>state<TAB>failed<TAB>suspended" lines.
+# 0 when every table in the spec is among them (under its SQL Server or its Aurora name), no table has a failed or
+# suspended record, and every table is Validated (wait) or Validated or still pending (freeze).
+validation() {
+  awk -F'\t' -v mode="$1" -v want="$(spec | awk '{ printf "%s:%s ", $2, $1 }')" '
+    BEGIN { ok["Validated"] = 1
+            if (mode == "freeze") ok["Pending records"] = ok["Pending validation"] = ok["Pending revalidation"] = 1 }
+    { if (!($2 in ok) || $3 != 0 || $4 != 0) bad = 1; seen[$1] = 1 }
     END {
       n = split(want, w, " ")
       for (i = 1; i <= n; i++) { split(w[i], names, ":"); if (!(names[1] in seen) && !(names[2] in seen)) bad = 1 }
       exit bad ? 1 : 0
     }' \
-    "$tmp/validation"
+    "$2"
+}
+
+# dms_validation <wait|freeze>: the task's table states (the lag probe's heartbeat table too), judged as above.
+# Leaves them in $tmp/validation.
+dms_validation() {
+  aws dms describe-table-statistics --region "$REGION" --replication-task-arn "$TASK_ARN" \
+    --query 'TableStatistics[].[TableName, ValidationState, ValidationFailedRecords, ValidationSuspendedRecords]' \
+    --output text | sort > "$tmp/validation"
+  validation "$1" "$tmp/validation"
 }
 
 sqlserver_hashes() {
@@ -177,8 +191,12 @@ case "${1:-}" in
   --sql)     sql "${2:?sqlserver or postgres}"; exit ;;
   --compare) compare "${2:?sqlserver file}" "${3:?postgres file}"; exit ;;
   --spec)    spec; exit ;;
+  --validation)
+    [[ "${2:-}" == wait || "${2:-}" == freeze ]] || fail "usage: scripts/verify.sh --validation <wait|freeze> <file>"
+    validation "$2" "${3:?states file}"; exit ;;
+  --freeze)  ;;
   "")        ;;
-  *)         fail "usage: scripts/verify.sh [--sql sqlserver|postgres | --compare <a> <b> | --spec]" ;;
+  *)         fail "usage: scripts/verify.sh [--freeze | --sql sqlserver|postgres | --compare <a> <b> | --spec | --validation <wait|freeze> <file>]" ;;
 esac
 
 tmp="$(mktemp -d)"
@@ -192,12 +210,20 @@ SECRET_ARN="$(tf_output database_secret_arn)"
 DATABASE="$(tf_output database_name)"
 [[ -n "$TASK_ARN" && -n "$INSTANCE_ID" && -n "$CLUSTER_ARN" ]] || fail "Nothing to verify: run make up first."
 
+if [[ "${1:-}" == --freeze ]]; then
+  # One look: rows written just before the freeze may still be pending; the checksums below compare every row.
+  if ! dms_validation freeze; then
+    sed 's/^/    /' "$tmp/validation"
+    fail "DMS validation is not clean (a failed or suspended record, a table in another state, or a table missing)."
+  fi
+  note "DMS validation: no failed or suspended records (pending rows are left to the checksums)"
 # DMS validates rows a little after it applies them, so give it up to 2 minutes to catch up.
-if ! wait_for 120 "DMS validation on every table" dms_validation; then
+elif ! wait_for 120 "DMS validation on every table" dms_validation wait; then
   sed 's/^/    /' "$tmp/validation"
   fail "DMS validation is not clean (every table must be Validated, with no failed or suspended records)."
+else
+  note "DMS validation: every table Validated, no failed or suspended records"
 fi
-note "DMS validation: every table Validated, no failed or suspended records"
 
 sqlserver_hashes
 postgres_hashes

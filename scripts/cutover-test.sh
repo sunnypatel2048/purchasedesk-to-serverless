@@ -35,6 +35,7 @@ cp "$ROOT/scripts/lib.sh" "$ROOT/scripts/cutover.sh" "$ROOT/scripts/rollback.sh"
 cp "$ROOT"/scripts/sql/*.sql "$work/repo/scripts/sql/"
 cat > "$work/repo/scripts/verify.sh" <<'SH'
 #!/usr/bin/env bash
+echo "verify $*" >> "$STATE/events"
 echo "RESULT verify (stand-in) status=${FAKE_VERIFY:-PASS}"
 [[ "${FAKE_VERIFY:-PASS}" == PASS ]]
 SH
@@ -215,8 +216,9 @@ expect "  ...and prints the freeze window" has "RESULT cutover freeze_s="
 expect "  ...and the freeze, deny and switch times" grep -Eq \
   'cutover-freeze epoch=[0-9]+ .*cutover-legacy-writes .*from_epoch=[0-9]+ epoch=[0-9]+ .*cutover-switch .*epoch=[0-9]+' \
   <<<"$(tr '\n' ' ' <<<"$output")"
-expect "frozen, denied, weights, drained, DMS stopped, reset, unfrozen, then the test order" in_order \
-  "kvs writes-frozen=true" "legacy freeze" "kvs weight:POST:/api/purchase-orders=100" "heartbeat" "dms stop" \
+expect "frozen, denied, weights, drained, verified (--freeze), DMS stopped, reset, unfrozen, then the test order" \
+  in_order "kvs writes-frozen=true" "legacy freeze" "kvs weight:POST:/api/purchase-orders=100" "heartbeat" \
+  "verify --freeze" "dms stop" \
   "sequences reset" "kvs writes-frozen=false" "order created"
 expect "the freeze is lifted only after the write weights had 90 s" waited_before_unfreeze
 expect "afterwards: writes at 100, not frozen, DMS stopped, legacy denied" test \

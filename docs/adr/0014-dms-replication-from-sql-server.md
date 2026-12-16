@@ -39,9 +39,12 @@ instance in the private subnets, created and destroyed with every session (`repl
   replication instance, starts the task and waits for the full load. Secrets Manager was not used: DMS needs the
   host in such a secret, and the legacy server's address changes every session.
 - **Validation on, and checked independently.** DMS compares source and target rows during the full load and for
-  every change after it. `make verify` (run by `make up`, and by the cutover during the write freeze) requires that
-  state to be clean, then compares row counts and SHA-256 checksums per table that it computes itself: each row in
-  one canonical text format, in primary key order, hashed as UTF-8 inside each database, so only the hashes travel.
+  every change after it. `make verify` (run by `make up`) requires that state to be clean, then compares row counts
+  and SHA-256 checksums per table that it computes itself: each row in one canonical text format, in primary key
+  order, hashed as UTF-8 inside each database, so only the hashes travel. During the write freeze the cutover runs it
+  with `--freeze`: DMS delays validating each change by the replication latency, so the rows written just before the
+  freeze can still be pending, and waiting for them added 30 to 64 s to the freeze. A failed or suspended record
+  still fails it; the checksums, which compare every row, decide the rest.
   `make verify-test` proves the format against SQL Server 2019 and PostgreSQL 17 in Docker.
 - **Lag measured directly, and alarmed.** DMS publishes `CDCLatencySource` and `CDCLatencyTarget` only while
   changes flow, so an idle task says little. `make lag` (run by `make up`) inserts heartbeat rows into
