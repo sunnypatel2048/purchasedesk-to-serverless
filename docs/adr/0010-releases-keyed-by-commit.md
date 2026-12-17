@@ -39,7 +39,8 @@ releases/legacy-latest.json             the newest commit and its manifest's SHA
 - A release is identified by a commit SHA, not a version number. The commit leads straight to the code, the
   workflow run and the pull request.
 - `legacy/` is frozen, so after the first release new legacy releases are rare. Later phases add the functions'
-  packages under the same commit prefix.
+  packages under the same commit prefix. (Phase 6.3: under a prefix of their own instead, `releases/app/<commit>/`
+  with `releases/app-latest.json`, published the same way by `app-release.yml`.)
 - Packages are not signed. The checksums prove a download matches what CI built, and only CI on `main` can write
   under `releases/`. Production would add signed build provenance (artifact attestations).
 - The ruleset does not require a branch to be up to date before merging, so the merged commit is not always the

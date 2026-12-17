@@ -27,7 +27,10 @@ logins, and Systems Manager for administration. A NAT gateway costs about $33 a 
   3.3.5700. Windows time sync and licence activation use AWS link-local addresses and need no endpoint.
 - **One zone for interface endpoints.** Each zone is billed separately (about $0.01 an hour per endpoint per zone).
   Instances in the second zone reach them across zones.
-- **Later phases add endpoints only when something needs one**, for example CloudWatch Logs.
+- **Later phases add endpoints only when something needs one**, for example CloudWatch Logs. (None was needed:
+  Lambda delivers the functions' logs and traces itself, DynamoDB has its gateway endpoint, and IAM database tokens
+  are signed locally. The two interface endpoints exist only with the legacy server, so after `make decommission`
+  nothing in the network bills by the hour.)
 
 ## Consequences
 
