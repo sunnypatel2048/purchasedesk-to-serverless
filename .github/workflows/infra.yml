@@ -56,6 +56,7 @@ jobs:
               - 'scripts/cutover*.sh'
               - 'scripts/decommission*.sh'
               - 'scripts/migrate*.sh'
+              - 'scripts/cost*.sh'
               - 'scripts/lib.sh'
               - 'scripts/sql/**'
               - 'legacy/database/0[013]-*.sql'
@@ -107,6 +108,9 @@ jobs:
 
       - name: The whole migration's order, reruns and refusals, against fake stages and AWS commands (same as make migrate-test)
         run: make migrate-test
+
+      - name: The cost report's labels and totals, against fake Cost Explorer answers (same as make cost-test)
+        run: make cost-test
 
       - name: Validate every layer (no backend, no AWS)
         run: |

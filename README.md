@@ -68,6 +68,8 @@ make shift-load   # every read route to 10%, 50% and 100% under k6 load: failed 
 make export-check # the nightly export from S3 against the legacy program's CSV, byte for byte, day by day
 make status    # what is running and roughly what it costs (about $0.13 an hour, plus Aurora while awake)
 make down      # about 23 minutes; ends with a leftovers report that must be empty
+make cost      # this month's spend by service, from Cost Explorer ($0.01 a run; any time, no session needed)
+make cost FROM=2026-12-16 TO=2026-12-17 # those days by usage type: legacy, serverless, migration, persistent, other
 ```
 
 `make up` also deploys the newest app release as two Lambda functions behind an API Gateway HTTP API, which accepts
@@ -120,6 +122,12 @@ its own k6 run. Last, `make decommission` runs with k6 going through it: every r
 It stops at the first stage that fails and says what to do next; a rerun starts at the first stage not done.
 Afterwards no project alarm may have gone into ALARM during the run, and it reports Aurora's highest capacity and its
 minutes at the maximum. `make migrate-test` checks the order, reruns and refusals against fake stages, in seconds.
+
+`make cost` counts usage before credits, since credits would make any project look free. With `FROM` and `TO` it
+lists every usage type with its quantity and rate, labelled with the part of the system it pays for: the Windows
+server, its disk and endpoints are legacy; DMS, the front door's KeyValueStore API calls and the RDS Data API are
+migration. A day is settled 48 hours after it ends; until then, or while a day has no data, it reports
+`status=INCOMPLETE`. `make cost-test` checks the labels and totals against fake Cost Explorer answers.
 
 ## License
 
