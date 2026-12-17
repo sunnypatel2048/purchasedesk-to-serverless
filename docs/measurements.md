@@ -505,6 +505,80 @@ each minute around the stall; once DMS stopped it ran at about 1. Phase 8.5's tw
 | `make decommission` | 11m50s: detach 39 s, delete 601 s for 30 resources (with DMS's), every check passed | Script timer |
 | `make down` | 22m47s (destroy 22m01s, 100 resources); leftovers clean, alarms and dashboards included | Script timer |
 
+## Phase 9.4: four unattended runs of the whole migration (2026-12-16)
+
+Each cycle was one command, `make up && make migrate; make down`, from a fresh account state, with nobody touching it.
+App release `6f5c8b6` every time. Cycles 1 to 3 ran on `635bd45`; cycle 4 on `dd1bb8a`, after the cutover's verify
+stopped waiting for DMS validation (below). `make migrate` runs parity, the export check, the read shift at 10, 50 and
+100%, the write cutover under k6 load (the 8.5 mix, 10 requests a second for 10 minutes) and the decommission under k6
+load (20 minutes), then reads the alarm history and Aurora's capacity since it started.
+
+| What | Cycle 1 | Cycle 2 | Cycle 3 | Cycle 4 | How |
+|---|---|---|---|---|---|
+| Whole cycle | 87m30s | 87m17s | 88m50s | 88m22s | Script timer |
+| `make up` / `make migrate` / `make down` | 17m00s / 47m26s / 22m57s | 17m04s / 47m29s / 22m35s | 18m51s / 47m28s / 22m23s | 17m55s / 47m25s / 22m54s | Script timers |
+| Every stage | PASS | PASS | PASS | PASS | `make migrate` |
+| Parity; export check | 22 of 22 (1 known difference); 4 of 4 days | The same | The same | The same | `make parity`, `make export-check` |
+| Read shift: requests, failed | 10,332, 0 | 10,315, 0 | 10,332, 0 | 10,298, 0 | k6 |
+| Read shift: legacy p95 / new p95 | 59 / 110 ms | 56 / 101 ms | 59 / 73 ms | 54 / 104 ms | k6, from the Mac |
+| Freeze (target under 180 s) | 218 s | **158 s** | 186 s | 197 s | `make cutover` |
+| Writes during the cutover | 1,564 | 1,516 | 1,482 | 1,568 | k6's write log |
+| ...refused by the front door (503); by legacy (500) | 275; 49 | 173; 59 | 230; 50 | 224; 90 | All inside their windows |
+| Orders acknowledged (201) and in Aurora | 620 and 620 | 642 and 642 | 601 and 601 | 627 and 627 | The tag in `Notes` |
+| Lost, unacknowledged, duplicated, wrong status; failed checks | 0, 0, 0, 0; 0 | The same | The same | The same | `make cutover-load` |
+| `make decommission`: whole; detach; delete (30 resources) | 11m56s; 38 s; 601 s | 11m41s; 53 s; 632 s | 11m57s; 54 s; 601 s | 12m29s; 38 s; 611 s | Script timer, `detach_s`, `apply_s` |
+| Decommission load: requests, failed, on legacy; new p95 | 13,854, 0, 0; 71 ms | 13,804, 0, 0; 70 ms | 13,811, 0, 0; 86 ms | 13,811, 0, 0; 66 ms | k6 (`covered=yes`: it spanned the whole decommission) |
+| Alarms that went into ALARM | 0 | 0 | 0 | 0 | Alarm history since `make migrate` started, deleted alarms included |
+| Left in the account after `make down` | Nothing | Nothing | Nothing | Nothing | `make leftovers` |
+
+A whole decommission in one run, both applies from the start, took 11m41s to 12m29s (Phase 9.1 left this to be
+timed here). The front door alarm, judged minute by minute since Phase 9.2, stayed quiet through all four freezes.
+
+Where each freeze went, in seconds from `writes-frozen=true`:
+
+| Step | Cycle 1 | Cycle 2 | Cycle 3 | Cycle 4 |
+|---|---|---|---|---|
+| Legacy's two write procedures denied | 7 | 7 | 7 | 7 |
+| The nearest edge answers writes 503 | 38 | 48 | 38 | 58 |
+| Write weights at 100 (still frozen) | 39 | 50 | 39 | 59 |
+| Drained: a heartbeat from SQL Server reached Aurora | 46 | 57 | 46 | 67 |
+| `make verify` passed (`--freeze` in cycle 4) | 119 | 107 | 108 | 85 |
+| DMS stopped | 169 | 124 | 158 | 102 |
+| Sequences reset | 170 | 125 | 158 | 103 |
+| Earliest switch: the weights plus 90 s | 129 | 140 | 129 | 149 |
+| The switch: `writes-frozen=false` | 171 | 141 | 159 | 150 |
+| The test order created on new | 218 | 158 | 186 | 197 |
+
+**Why cycles 1 and 3 missed the target.** `make verify` took 73, 50 and 62 s in cycles 1 to 3 (18 s in Phase 8.5's
+first run, 82 s in its second). Most of it was waiting, at 10 s a poll, for DMS to report every table
+`Validated`. DMS validates a change only after the replication latency, so under load the rows written just before
+the freeze were still pending. Stopping DMS added 17 to 50 s, which is AWS's time. In cycles 1 and 3 the work ended
+after the earliest switch, so the freeze waited on it.
+
+**The fix (`dd1bb8a`).** During the freeze `make cutover` now runs `make verify --freeze`: one look at DMS validation,
+where pending rows pass, and a failed or suspended record, a table in any other state or a missing table fails; the
+row counts and checksums then decide (ADR-0014). `make verify` on its own still waits for `Validated`. In cycle 4
+verify took 18 s and the work was done at 103 s, 46 s before the switch was allowed.
+
+**What is left is CloudFront.** With the work inside the 90 s spread, the freeze is the time the freeze takes to
+reach the nearest edge, plus 91 s, plus the time the lifted freeze takes to let a write through. Cycle 4 had the
+slowest of both seen so far: 58 + 91 + 47 = 197 s (cutovers since Phase 8.5: 12 to 58 s to the edge, 17 to 47 s to
+lift). From those ranges the freeze should land between about 120 and 196 s (an estimate, not a measurement), under
+the 180 s target unless CloudFront is slow at both ends. `make cutover` reports a miss and still passes.
+
+**Aurora at its maximum of 2 capacity units** (ADR-0005), over each `make migrate`:
+
+| What | Cycle 1 | Cycle 2 | Cycle 3 | Cycle 4 | How |
+|---|---|---|---|---|---|
+| Minutes in which it reached 2 | 19 | 35 | 48 | 40 | `make migrate`, `ServerlessDatabaseCapacity` maximum per minute |
+| Capacity, average over the run (lowest minute) | 1.56 (1.5) | 1.60 (1.5) | 1.60 (1.5) | 1.71 (1.5) | The same metric, average per minute |
+| CPU, average over the run (busiest minute) | 35% (38%) | 35% (39%) | 36% (40%) | 35% (39%) | `CPUUtilization`, average per minute |
+
+It stays at 2. The load was the same in every cycle, the CPU averaged 35% each time, and nothing slowed: no failed
+request, new p95 66 to 110 ms, `make verify --freeze` 18 s. The minutes at 2 grew from 19 to 48 because Aurora
+scaled down less often between bursts, not because it ran short. CPU still touches 100% within some minutes (as in
+Phase 9.2), and no request failed in them.
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
