@@ -15,10 +15,10 @@ DEV_DYNAMODB = http://127.0.0.1:$(DEV_DYNAMODB_PORT)
 help:  ## list the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
-up:  ## bring the platform up and prove the legacy app answers through the front door (about 13 minutes)
+up:  ## bring the platform up and prove the legacy app answers through the front door (about 18 minutes)
 	scripts/up.sh
 
-down:  ## tear the platform down and prove nothing is left (about 17 minutes)
+down:  ## tear the platform down and prove nothing is left (about 23 minutes)
 	scripts/down.sh
 
 status:  ## what is running now, and roughly what it costs
@@ -66,7 +66,7 @@ coldstart:  ## cold starts of the new functions: BURST=5 concurrent requests eac
 decommission:  ## remove the legacy server, DMS and the front door's legacy origin once make cutover is done; the plan is checked first, then everything must answer from new (needs make up)
 	scripts/decommission.sh
 
-migrate:  ## the whole migration under k6 load (RATE=10): parity, export check, reads to new, the write cutover, then decommission; reruns start where the last stopped (needs a fresh make up; about 45 minutes)
+migrate:  ## the whole migration under k6 load (RATE=10): parity, export check, reads to new, the write cutover, then decommission; reruns start where the last stopped (needs a fresh make up; about 47 minutes)
 	RATE="$(RATE)" scripts/migrate.sh
 
 decommission-test:  ## test make decommission's refusals, plan check and checks against fake AWS commands, in seconds (CI runs it too)
