@@ -121,8 +121,8 @@ test-edge:  ## unit tests for the front door's router function (Node, in Docker;
 leftovers:  ## list anything this project left running in AWS (uses the current AWS credentials)
 	scripts/leftovers.sh
 
-cost:  ## this month's AWS spend so far by service, before credits, from Cost Explorer ($0.01 a run; uses the current AWS credentials)
-	scripts/cost.sh
+cost:  ## AWS spend before credits, from Cost Explorer: this month by service, or FROM=YYYY-MM-DD TO=YYYY-MM-DD by usage type, labelled legacy, serverless, migration, persistent or other ($0.01 a run; uses the current AWS credentials)
+	FROM="$(FROM)" TO="$(TO)" scripts/cost.sh
 
 cost-test:  ## test make cost against fake Cost Explorer answers, in seconds (CI runs it too)
 	scripts/cost-test.sh
