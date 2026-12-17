@@ -167,99 +167,130 @@ Full results and method: [`docs/measurements.md`](docs/measurements.md).
 | [`docs/measurements.md`](docs/measurements.md) | Every measured number, with how and when it was taken |
 | [`docs/adr/`](docs/adr) | Decision records: why the migration is built the way it is |
 
-The legacy app targets .NET Framework 4.8 and compiles on a Mac with `dotnet build`; it runs and is tested on
-GitHub's Windows runners against SQL Server 2019 ([`legacy.yml`](.github/workflows/legacy.yml)).
 
-The new functions run on a Mac with no AWS. `make dev-db` starts PostgreSQL 17 in Docker holding exactly the legacy
-seed: SQL Server 2019 loads the legacy scripts, the rows are copied across, and `verify.sh`'s checksums prove the copy.
-`make run-suppliers` and `make run-orders` serve the read routes on ports 5101 and 5102, and `make run-orders-write`
-the write routes on 5103, against a second copy of the seed so writes never change what the read tests count, and
-DynamoDB Local for order creation's idempotency keys.
-`make app-test` runs the unit and integration tests ([`app.yml`](.github/workflows/app.yml) runs it on every pull
-request), each function signed in as its own database user. `make package-app` builds the Lambda zips and their manifest; on merge,
-[`app-release.yml`](.github/workflows/app-release.yml) publishes them to the artifact bucket keyed by commit.
+## Quickstart
 
-## Running a session
+### Prerequisites
 
-Everything that costs money by the hour is created at the start of a session and destroyed at the end. Once per
-AWS account: the bootstrap layer ([`infra/bootstrap`](infra/bootstrap)), `make image` (about an hour) and
-`make secrets`. Then, each session:
+| Tool | Used for |
+|---|---|
+| AWS account, [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) and admin credentials | Everything in AWS |
+| [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or later | The bootstrap and platform layers |
+| [Packer](https://developer.hashicorp.com/packer/install) 1.16 or later | `make image`, the Windows image |
+| [.NET 10 SDK](https://dotnet.microsoft.com/download) | Building and testing the functions, and building the legacy app |
+| Docker | k6, PostgreSQL 17, SQL Server 2019 and DynamoDB Local, for the load tests and local development |
+| `jq`, [GitHub CLI](https://cli.github.com/) | The scripts; CI setup and the branch ruleset |
+| tflint, Checkov (optional) | `make lint-infra` |
+
+### One-time setup
 
 ```bash
-make up        # about 13 minutes; ends with the legacy app answering over HTTPS through CloudFront
-make migrate   # the whole migration under k6 load: the checks, reads, writes, then decommission (about 45 minutes)
-make parity    # every read golden request through the front door to legacy and to new, compared
-make coldstart # cold starts of the new functions, as Lambda reports them
-make shift ROUTE=orders-get PCT=10   # send 10% of clients to new on one read route (ROUTE=reads: all four)
-make rollback  # every route back to legacy, timed until the front door answers from legacy
-make cutover   # the write cutover, once every read route is at 100: freeze, drain, verify, writes to new
-make cutover-load # the same under k6 load: failed requests, the freeze as k6 saw it, every order counted
-make cutover-load ABORT=1 # the abort rehearsal: undone just before the switch, every order counted on SQL Server
-make decommission # after the cutover: the Windows server, DMS and the legacy origin removed; new answers everything
-make shift-load   # every read route to 10%, 50% and 100% under k6 load: failed requests and latency per side
-make export-check # the nightly export from S3 against the legacy program's CSV, byte for byte, day by day
-make status    # what is running and roughly what it costs (about $0.13 an hour, plus Aurora while awake)
-make down      # about 23 minutes; ends with a leftovers report that must be empty
-make cost      # this month's spend by service, from Cost Explorer ($0.01 a run; any time, no session needed)
-make cost FROM=2026-12-16 TO=2026-12-17 # those days by usage type: legacy, serverless, migration, persistent, other
+git clone https://github.com/sunnypatel2048/purchasedesk-to-serverless.git && cd purchasedesk-to-serverless
 ```
 
-`make up` also deploys the newest app release as two Lambda functions behind an API Gateway HTTP API, which accepts
-Cognito client credentials tokens ([ADR-0015](docs/adr/0015-function-identity-iam-database-and-cognito.md)), and checks
-each answers with a token and refuses without one. The front door has the API as a second origin, at 0% of traffic.
-API Gateway calls each function's `live` alias. A third function, the nightly export, has no route: EventBridge
-Scheduler invokes it at 01:30 UTC, and it writes yesterday's approved orders to an S3 bucket in the legacy CSV's exact
-bytes (Windows-1252, CRLF, en-US formats). `TF_VAR_app_snapstart=true make up` publishes the functions with
-SnapStart snapshots, so `make coldstart` can measure cold starts with and without it.
+**1. The persistent layer**: the state and artifact buckets, the CI roles, the alerts topic, DMS's account roles and
+the Cognito user pool. Copy `infra/bootstrap/terraform.tfvars.example` to `terraform.tfvars`, set `alerts_email`,
+then follow [`infra/bootstrap/README.md`](infra/bootstrap/README.md): it creates the state bucket and moves its own
+state into it. Confirm the subscription email that arrives.
 
-Every function sends X-Ray traces, with a subsegment for each AWS call and each database operation. Alarms on front
-door and API errors, throttles, export failures and the legacy server's status checks email the alerts topic, and one
-CloudWatch dashboard shows legacy against new, the API, each function and Aurora; `make status` lists each alarm's state
-and links the dashboard ([ADR-0017](docs/adr/0017-observability-traces-alarms-dashboard.md)).
+**2. Secrets.** Kept in Parameter Store, never in Terraform or Git:
 
-`make up` also creates Aurora and applies the schema migrations in `database/migrations` through the RDS Data API
-([ADR-0013](docs/adr/0013-schema-migrations-through-the-data-api.md)). Then AWS DMS copies the legacy data into it and keeps
-it current ([ADR-0014](docs/adr/0014-dms-replication-from-sql-server.md)), and `make verify` (which `make up` runs)
-compares the two databases: DMS's validation, then row counts and checksums per table. `make lag` (also run by
-`make up`) times heartbeat rows from SQL Server to Aurora, and alarms email the alerts topic if the task fails or
-changes take over a minute to arrive. With no AWS, `make db-test`
-checks the migrations against PostgreSQL 17 in Docker, and `make verify-test` checks those checksums against SQL Server
-2019 and PostgreSQL 17.
+```bash
+make secrets   # the legacy API key, the two DMS passwords, the override token and the API's Cognito client
+```
 
-`make cutover` moves the three write routes to new in one step, with a short write freeze: the front door answers
-writes 503 and the legacy app is denied its two writing procedures on SQL Server, a heartbeat proves DMS has drained,
-`make verify --freeze` must pass (no failed DMS validation record, and the checksums equal), DMS stops, the PostgreSQL
-sequences move past the copied ids, and the freeze lifts once the write weights have reached every edge server. It
-sends one test order and prints the freeze window. A failure before the switch is undone; after it there is no way
-back to legacy. `make cutover-load` runs it two minutes into a 10-minute k6 run: no read may fail, a write may be
-refused only inside the cutover's own freeze, and Aurora must then hold exactly the orders k6 was answered for. With
-`ABORT=1` the cutover runs up to the moment before the switch (DMS stopped, sequences reset) and is then undone, under
-the same load: no write may reach new, SQL Server must hold exactly the orders k6 was answered for, and afterwards
-everything is as before the cutover, with Aurora equal to SQL Server again. `make cutover-test` runs the cutover's
-steps, refusals and undo against fake AWS commands, and checks that analysis on fixture files, in seconds.
+**3. The Windows image** (about an hour): Windows Server 2022 with IIS and SQL Server 2019 Developer.
 
-`make decommission` ends the migration: the same Terraform with `legacy_enabled` and `replication_enabled` false
-([ADR-0007](docs/adr/0007-terraform-three-layers.md)). It runs only once the cutover is done (every route at 100, no
-freeze, DMS stopped), and applies in two steps, each plan checked first. The detach changes only the distribution
-and its router, so the front door stops using the legacy origin (CloudFront will not delete a VPC origin a
-distribution still uses). The delete may remove only the legacy server, DMS, the VPC origin and the Systems Manager
-endpoints. The front door keeps its URL and KeyValueStore, with API Gateway as its only origin. Afterwards every
-request through it must be answered by new, even one forced to legacy, and the legacy API key alone gets 401.
-`make up` then refuses until `make down`, and `make down` destroys what is left. `make decommission-test` checks
-all this against fake AWS commands, in seconds.
+```bash
+make image
+```
 
-`make migrate` runs the whole migration as one command after a fresh `make up`. First come `make parity` and
-`make export-check`, as gates while nothing has moved. Then `make shift-load` and `make cutover-load` run, each under
-its own k6 run. Last, `make decommission` runs with k6 going through it: every request must be answered, and by new.
-It stops at the first stage that fails and says what to do next; a rerun starts at the first stage not done.
-Afterwards no project alarm may have gone into ALARM during the run, and it reports Aurora's highest capacity and its
-minutes at the maximum. `make migrate-test` checks the order, reruns and refusals against fake stages, in seconds.
+**4. CI and the first releases.** Every merge to `main` publishes the legacy and app releases that `make up`
+deploys. Set the repository secrets, protect `main`, then publish the first releases by hand:
 
-`make cost` counts usage before credits, since credits would make any project look free. With `FROM` and `TO` it
-lists every usage type with its quantity and rate, labelled with the part of the system it pays for: the Windows
-server, its disk and endpoints are legacy; DMS, the front door's KeyValueStore API calls and the RDS Data API are
-migration. A day is settled 48 hours after it ends; until then, or while a day has no data, it reports
-`status=INCOMPLETE`. `make cost-test` checks the labels and totals against fake Cost Explorer answers.
+```bash
+terraform -chdir=infra/bootstrap output -json ci_role_arns | jq -r .plan | gh secret set AWS_PLAN_ROLE_ARN
+terraform -chdir=infra/bootstrap output -json ci_role_arns | jq -r .push | gh secret set AWS_PUSH_ROLE_ARN
+terraform -chdir=infra/bootstrap output -raw state_bucket | gh secret set TF_STATE_BUCKET
+terraform -chdir=infra/bootstrap output -raw artifact_bucket | gh secret set ARTIFACT_BUCKET
+sed -n 's/^alerts_email *= *"\(.*\)".*/\1/p' infra/bootstrap/terraform.tfvars | gh secret set TF_VAR_ALERTS_EMAIL
+make ruleset
+gh workflow run release.yml --ref main
+gh workflow run app-release.yml --ref main
+```
+
+> **Running it from a fork?** Set `github_repository`, `github_owner_id` and `github_repository_id` in
+> `infra/bootstrap/variables.tf`, so the CI roles trust your repository, and `other_projects` to the prefixes of
+> anything else in the account whose secrets CI must not read.
+
+### Every session
+
+```bash
+make up        # about 18 minutes: legacy, DMS, Aurora and the functions, each checked; prints the front door's URL
+make migrate   # about 47 minutes: the whole migration under load, ending with the Windows server removed
+make down      # about 23 minutes: everything the session created, then a leftovers report that must be empty
+```
+
+While both systems run, `make status` estimates about $0.13 an hour, plus Aurora while it is awake. `make down`
+after every session matters, and a nightly CI job checks for anything left behind.
+
+## Operating it
+
+Each step of the migration can also be run on its own. The scripts print a `RESULT` line for each thing they
+check, which is what `make migrate` and the measurements read.
+
+| Command | What it does |
+|---|---|
+| `make up` / `make down` | The whole platform up from nothing, every part checked / down to the persistent layer, with a leftovers report |
+| `make status` | What is running, the routes' weights, the replication, each alarm's state and the dashboard's link, and roughly what it costs |
+| `make verify` / `make lag` | SQL Server against Aurora: DMS validation, then row counts and checksums per table / how long a change takes to reach Aurora |
+| `make parity` | Every recorded read through the front door to legacy and to new, compared with the golden files |
+| `make export-check` | The nightly export in S3 against the legacy program's CSV, byte for byte, day by day |
+| `make shift ROUTE=orders-get PCT=10` | Send 10% of clients to new on one read route (`ROUTE=reads`: all four), waiting for the edge |
+| `make shift-load` | Every read route to 10%, 50% and 100% under k6 load: failed requests and latency per side |
+| `make rollback` | Every route back to legacy, timed until the front door answers from legacy. Refuses after the write switch |
+| `make cutover` | The write cutover, once every read route is at 100 ([above](#how-the-migration-runs)) |
+| `make cutover-load` | The same under k6 load: failed requests, the freeze as clients saw it, and every order counted in Aurora. `ABORT=1` rehearses an abort and counts on SQL Server |
+| `make decommission` | After the cutover: removes the Windows server, DMS and the legacy origin, applying two plans each checked first, then checks new answers everything |
+| `make migrate` | All of the above in order, under load; a rerun starts at the first stage not done |
+| `make load` | k6 through the front door: `PROFILE=baseline`, `step` or `steady` |
+| `make coldstart` | Cold starts of the new functions, as Lambda reports them |
+| `make cost` | Spend before credits, from Cost Explorer: this month by service, or `FROM=` and `TO=` by usage type, labelled legacy, serverless, migration, persistent or other. $0.01 a run; no session needed |
+| `make leftovers` | Anything this project left in AWS outside the persistent layers |
+
+`make up` refuses once a platform has been decommissioned, so every cycle starts from nothing. `make decommission`
+refuses until the cutover is done, and fails if its plan would change anything other than what it removes.
+
+`make cost` counts usage before credits, since credits would make any project look free. A day is settled 48 hours
+after it ends; until then, or while a day has no data, it reports `status=INCOMPLETE`.
+
+## Local development
+
+The new side runs on a Mac with no AWS:
+
+```bash
+make dev-db            # PostgreSQL 17 in Docker holding exactly the legacy seed, and DynamoDB Local
+make app-test          # the functions' unit and integration tests, each function signed in as its own user
+make run-orders        # orders-read on http://127.0.0.1:5102 (run-suppliers: 5101; run-orders-write: 5103)
+make package-app       # the Lambda zips and their manifest, as CI builds them
+```
+
+`make dev-db` loads the legacy scripts into SQL Server 2019 in Docker, copies the rows into PostgreSQL, and proves
+the copy with the same checksums as `make verify`. The write function runs against a second copy, so writes never
+change what the read tests count.
+
+The legacy app targets .NET Framework 4.8 and compiles on a Mac with `dotnet build`. It runs and is tested on
+GitHub's Windows runners against SQL Server 2019 ([`legacy.yml`](.github/workflows/legacy.yml)).
+
+The scripts that drive AWS are tested without it: against fake AWS commands in seconds, or against the real
+databases in Docker.
+
+```bash
+make cutover-test decommission-test migrate-test cost-test   # the migration's scripts and their refusals
+make db-test verify-test   # the schema migrations; the checksums against SQL Server 2019 and PostgreSQL 17
+make test-edge             # the front door's router function
+make lint-infra            # terraform fmt, tflint, Checkov and packer validate, as CI runs them
+```
 
 ## License
 
