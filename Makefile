@@ -1,6 +1,6 @@
 # PurchaseDesk to Serverless: one entry point for the project's commands.
 
-.PHONY: help up down status load db-migrate db-test verify verify-test lag parity coldstart shift rollback cutover cutover-load cutover-test decommission decommission-test migrate migrate-test shift-load export-check dev-db dev-db-down app-test package-app run-suppliers run-orders run-orders-write lint-infra test-edge leftovers ruleset image secrets
+.PHONY: help up down status load db-migrate db-test verify verify-test lag parity coldstart shift rollback cutover cutover-load cutover-test decommission decommission-test migrate migrate-test shift-load export-check dev-db dev-db-down app-test package-app run-suppliers run-orders run-orders-write lint-infra test-edge leftovers cost cost-test ruleset image secrets
 
 TFLINT = tflint --config "$(CURDIR)/infra/.tflint.hcl"
 
@@ -120,6 +120,12 @@ test-edge:  ## unit tests for the front door's router function (Node, in Docker;
 
 leftovers:  ## list anything this project left running in AWS (uses the current AWS credentials)
 	scripts/leftovers.sh
+
+cost:  ## this month's AWS spend so far by service, before credits, from Cost Explorer ($0.01 a run; uses the current AWS credentials)
+	scripts/cost.sh
+
+cost-test:  ## test make cost against fake Cost Explorer answers, in seconds (CI runs it too)
+	scripts/cost-test.sh
 
 image:  ## build the legacy server's Windows image with Packer and keep only the newest (about an hour; uses the current AWS credentials)
 	scripts/build-image.sh
