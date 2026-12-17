@@ -534,6 +534,38 @@ load (20 minutes), then reads the alarm history and Aurora's capacity since it s
 A whole decommission in one run, both applies from the start, took 11m41s to 12m29s (Phase 9.1 left this to be
 timed here). The front door alarm, judged minute by minute since Phase 9.2, stayed quiet through all four freezes.
 
+Where each freeze went, in seconds from `writes-frozen=true`:
+
+| Step | Cycle 1 | Cycle 2 | Cycle 3 | Cycle 4 |
+|---|---|---|---|---|
+| Legacy's two write procedures denied | 7 | 7 | 7 | 7 |
+| The nearest edge answers writes 503 | 38 | 48 | 38 | 58 |
+| Write weights at 100 (still frozen) | 39 | 50 | 39 | 59 |
+| Drained: a heartbeat from SQL Server reached Aurora | 46 | 57 | 46 | 67 |
+| `make verify` passed (`--freeze` in cycle 4) | 119 | 107 | 108 | 85 |
+| DMS stopped | 169 | 124 | 158 | 102 |
+| Sequences reset | 170 | 125 | 158 | 103 |
+| Earliest switch: the weights plus 90 s | 129 | 140 | 129 | 149 |
+| The switch: `writes-frozen=false` | 171 | 141 | 159 | 150 |
+| The test order created on new | 218 | 158 | 186 | 197 |
+
+**Why cycles 1 and 3 missed the target.** `make verify` took 73, 50 and 62 s in cycles 1 to 3 (18 s in Phase 8.5's
+first run, 82 s in its second). Most of it was waiting, at 10 s a poll, for DMS to report every table
+`Validated`. DMS validates a change only after the replication latency, so under load the rows written just before
+the freeze were still pending. Stopping DMS added 17 to 50 s, which is AWS's time. In cycles 1 and 3 the work ended
+after the earliest switch, so the freeze waited on it.
+
+**The fix (`dd1bb8a`).** During the freeze `make cutover` now runs `make verify --freeze`: one look at DMS validation,
+where pending rows pass, and a failed or suspended record, a table in any other state or a missing table fails; the
+row counts and checksums then decide (ADR-0014). `make verify` on its own still waits for `Validated`. In cycle 4
+verify took 18 s and the work was done at 103 s, 46 s before the switch was allowed.
+
+**What is left is CloudFront.** With the work inside the 90 s spread, the freeze is the time the freeze takes to
+reach the nearest edge, plus 91 s, plus the time the lifted freeze takes to let a write through. Cycle 4 had the
+slowest of both seen so far: 58 + 91 + 47 = 197 s (cutovers since Phase 8.5: 12 to 58 s to the edge, 17 to 47 s to
+lift). From those ranges the freeze should land between about 120 and 196 s (an estimate, not a measurement), under
+the 180 s target unless CloudFront is slow at both ends. `make cutover` reports a miss and still passes.
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
