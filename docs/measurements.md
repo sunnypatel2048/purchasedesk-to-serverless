@@ -566,6 +566,19 @@ slowest of both seen so far: 58 + 91 + 47 = 197 s (cutovers since Phase 8.5: 12 
 lift). From those ranges the freeze should land between about 120 and 196 s (an estimate, not a measurement), under
 the 180 s target unless CloudFront is slow at both ends. `make cutover` reports a miss and still passes.
 
+**Aurora at its maximum of 2 capacity units** (ADR-0005), over each `make migrate`:
+
+| What | Cycle 1 | Cycle 2 | Cycle 3 | Cycle 4 | How |
+|---|---|---|---|---|---|
+| Minutes in which it reached 2 | 19 | 35 | 48 | 40 | `make migrate`, `ServerlessDatabaseCapacity` maximum per minute |
+| Capacity, average over the run (lowest minute) | 1.56 (1.5) | 1.60 (1.5) | 1.60 (1.5) | 1.71 (1.5) | The same metric, average per minute |
+| CPU, average over the run (busiest minute) | 35% (38%) | 35% (39%) | 36% (40%) | 35% (39%) | `CPUUtilization`, average per minute |
+
+It stays at 2. The load was the same in every cycle, the CPU averaged 35% each time, and nothing slowed: no failed
+request, new p95 66 to 110 ms, `make verify --freeze` 18 s. The minutes at 2 grew from 19 to 48 because Aurora
+scaled down less often between bursts, not because it ran short. CPU still touches 100% within some minutes (as in
+Phase 9.2), and no request failed in them.
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
