@@ -22,9 +22,10 @@ All numbers are measured, from [`docs/measurements.md`](docs/measurements.md).
   minutes each time. Every stage passed, no alarm fired, and nothing was left in the account afterwards.
 - **Reads moved with no failed request.** Each run sent 10,298 to 10,332 requests while every read route went to
   10%, 50% and 100% on the new side, and none failed. `make rollback` returns every route to legacy in 62 to 66 s.
-- **One write cutover, and no order lost.** Under load, writes were frozen for 158 to 218 s. All 2,490 orders that
-  clients were told were created are in Aurora, none twice. An aborted cutover was rehearsed under the same load:
-  all 485 orders stayed on SQL Server, and no write reached the new side.
+- **One write cutover, and no order lost.** In seven cutovers under load, writes were frozen for 158 to 218 s. In
+  the four unattended runs, all 2,490 orders that clients were told were created are in Aurora, none twice. An
+  aborted cutover was rehearsed under the same load: all 485 orders stayed on SQL Server, and no write reached the
+  new side.
 - **"The same behaviour" has a precise meaning.** 38 API responses and 2 export files were recorded from the legacy
   app on Windows before anything moved. The new side matches every one of them, except 2 listed differences. The
   249 lines of T-SQL in the stored procedures became a tested C# library.
@@ -74,14 +75,85 @@ Everything runs in one VPC with no public subnets and no NAT gateway
 bootstrap layer, the Windows image, and the platform that each session creates and destroys
 ([ADR-0007](docs/adr/0007-terraform-three-layers.md)).
 
-## The migration, in order
+## How the migration runs
 
-1. **Assess** the legacy system and choose a strategy for each component.
-2. **Pin the behaviour** by recording what the legacy API returns.
-3. **Replicate the data** from SQL Server to Aurora PostgreSQL with AWS DMS.
-4. **Move reads first**, route by route and by percentage, with rollback in about 90 seconds.
-5. **Cut over writes once**, with a short, measured write freeze.
-6. **Decommission** the Windows server and compare cost before and after.
+`make migrate` runs the whole migration in one command after a fresh `make up`, in the order the
+[assessment](docs/assessment.md#6-sequence-and-rollback) set. Each stage has a check that must pass before the next
+one starts.
+
+1. **Prove parity while nothing has moved.** `make parity` sends every recorded read through the front door to both
+   sides and compares the answers with the golden files. `make export-check` compares the nightly export in S3 with
+   the legacy program's CSV, byte for byte.
+2. **Move the reads.** `make shift-load` takes every read route to 10%, 50% and 100% on the new side under k6 load,
+   waiting at each step until the nearest CloudFront edge serves the new weight. Clients are split by a hash of
+   their client ID, so each one stays on one side. No request may fail.
+3. **Cut over the writes, once.** `make cutover-load` runs `make cutover` two minutes into a 10-minute k6 run.
+   Every order a client was told was created must then be in Aurora, once.
+4. **Decommission.** `make decommission` removes the Windows server, DMS and the legacy origin while k6 keeps
+   sending requests. Every request must be answered, and by the new side.
+
+Afterwards no project alarm may have gone into ALARM since the run started. `make migrate` stops at the first stage
+that fails and says what to do; a rerun starts at the first stage not done.
+
+The write cutover is the one step with no way back after it, so it is the most guarded:
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as make cutover
+  participant E as Front door (KeyValueStore)
+  participant L as SQL Server
+  participant D as AWS DMS
+  participant A as Aurora
+  C->>E: writes-frozen = true (writes answered 503)
+  C->>L: deny the app its two writing procedures
+  C->>E: write weights to 100, still frozen
+  C->>L: heartbeat row
+  L-->>A: replicated by DMS: drained
+  C->>L: make verify --freeze
+  C->>A: row counts and checksums, table by table
+  C->>D: stop the task
+  C->>A: sequences moved past the copied ids
+  Note over C,E: at least 90 s after the weights, so every edge has them
+  C->>E: writes-frozen = false
+  C->>E: one test order, answered by the new side
+```
+
+A failure before the switch undoes every step, and `make cutover-load ABORT=1` rehearses that under load. After the
+switch, Aurora holds orders SQL Server does not, so the way out is to fix forward
+([ADR-0001](docs/adr/0001-staged-migration.md)).
+
+## Results
+
+From four unattended runs of `make up && make migrate; make down` on 2026-12-16, unless the row says otherwise.
+
+| Measurement | Result |
+|---|---|
+| The whole cycle: `make up`, `make migrate`, `make down` | 87m17s to 88m50s (about 18, 47 and 23 minutes) |
+| Read parity; export | 22 of 22 reads equal (1 listed difference); 4 of 4 days of exports equal, byte for byte |
+| Requests while every read route moved to 100%; failed | 10,298 to 10,332; 0 |
+| p95 latency from a Mac, legacy against new, during the read shift | 54 to 59 ms against 73 to 110 ms |
+| `make rollback`: every route back to legacy (Phase 7.3) | 62 to 66 s from 100%; 63 s from 50% under load |
+| Write freeze, from the freeze to the first order on new (target 180 s) | 158 to 218 s; 197 s after the verify fix ([why](docs/measurements.md#phase-94-four-unattended-runs-of-the-whole-migration-2026-12-16)) |
+| Orders acknowledged during the cutovers, and in Aurora | 2,490 and 2,490: none lost, none twice, none with the wrong status |
+| Aborted cutover under load (Phase 8.6) | 485 orders acknowledged, 485 on SQL Server, 0 written to new |
+| Replication lag, SQL Server to Aurora (Phase 5.5) | 0.15 to 0.54 s |
+| `make decommission` under load | 11m41s to 12m29s; 13,804 to 13,854 requests, 0 failed, 0 answered by legacy |
+| Aurora Serverless v2, capped at 2 capacity units, through each `make migrate` | 1.56 to 1.71 units on average, CPU 35% |
+| Lambda cold start, .NET 10 on arm64 (Phase 6.6) | 1.95 to 2.55 s, of which init 342 to 487 ms; SnapStart did not help ([ADR-0016](docs/adr/0016-managed-runtime-without-snapstart.md)) |
+| Alarms during the runs; left in the account afterwards | 0; nothing |
+
+Full results and method: [`docs/measurements.md`](docs/measurements.md).
+
+**What did not go to plan.**
+- **Throttled requests.** The account's Lambda concurrency quota was 10. The first read shift under load
+  (Phase 7.2) had 11 failed requests out of 10,336, because the shift's own edge check used up that quota. A cutover
+  under load in Phase 9.2 had 2 throttled reads. The edge check was changed, the quota was raised to 1,000, and no
+  run since has had a failed request.
+- **The freeze target.** Four of the seven cutovers under load missed the 180 s target. Before the fix, `make verify`
+  waited for DMS to validate the last rows written; `make verify --freeze` removed that wait. The one miss after it
+  (197 s) was CloudFront: what remains is the time each change to the KeyValueStore takes to reach the edge, at
+  both ends of the freeze.
 
 ## What's here so far
 
