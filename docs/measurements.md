@@ -505,6 +505,35 @@ each minute around the stall; once DMS stopped it ran at about 1. Phase 8.5's tw
 | `make decommission` | 11m50s: detach 39 s, delete 601 s for 30 resources (with DMS's), every check passed | Script timer |
 | `make down` | 22m47s (destroy 22m01s, 100 resources); leftovers clean, alarms and dashboards included | Script timer |
 
+## Phase 9.4: four unattended runs of the whole migration (2026-12-16)
+
+Each cycle was one command, `make up && make migrate; make down`, from a fresh account state, with nobody touching it.
+App release `6f5c8b6` every time. Cycles 1 to 3 ran on `635bd45`; cycle 4 on `dd1bb8a`, after the cutover's verify
+stopped waiting for DMS validation (below). `make migrate` runs parity, the export check, the read shift at 10, 50 and
+100%, the write cutover under k6 load (the 8.5 mix, 10 requests a second for 10 minutes) and the decommission under k6
+load (20 minutes), then reads the alarm history and Aurora's capacity since it started.
+
+| What | Cycle 1 | Cycle 2 | Cycle 3 | Cycle 4 | How |
+|---|---|---|---|---|---|
+| Whole cycle | 87m30s | 87m17s | 88m50s | 88m22s | Script timer |
+| `make up` / `make migrate` / `make down` | 17m00s / 47m26s / 22m57s | 17m04s / 47m29s / 22m35s | 18m51s / 47m28s / 22m23s | 17m55s / 47m25s / 22m54s | Script timers |
+| Every stage | PASS | PASS | PASS | PASS | `make migrate` |
+| Parity; export check | 22 of 22 (1 known difference); 4 of 4 days | The same | The same | The same | `make parity`, `make export-check` |
+| Read shift: requests, failed | 10,332, 0 | 10,315, 0 | 10,332, 0 | 10,298, 0 | k6 |
+| Read shift: legacy p95 / new p95 | 59 / 110 ms | 56 / 101 ms | 59 / 73 ms | 54 / 104 ms | k6, from the Mac |
+| Freeze (target under 180 s) | 218 s | **158 s** | 186 s | 197 s | `make cutover` |
+| Writes during the cutover | 1,564 | 1,516 | 1,482 | 1,568 | k6's write log |
+| ...refused by the front door (503); by legacy (500) | 275; 49 | 173; 59 | 230; 50 | 224; 90 | All inside their windows |
+| Orders acknowledged (201) and in Aurora | 620 and 620 | 642 and 642 | 601 and 601 | 627 and 627 | The tag in `Notes` |
+| Lost, unacknowledged, duplicated, wrong status; failed checks | 0, 0, 0, 0; 0 | The same | The same | The same | `make cutover-load` |
+| `make decommission`: whole; detach; delete (30 resources) | 11m56s; 38 s; 601 s | 11m41s; 53 s; 632 s | 11m57s; 54 s; 601 s | 12m29s; 38 s; 611 s | Script timer, `detach_s`, `apply_s` |
+| Decommission load: requests, failed, on legacy; new p95 | 13,854, 0, 0; 71 ms | 13,804, 0, 0; 70 ms | 13,811, 0, 0; 86 ms | 13,811, 0, 0; 66 ms | k6 (`covered=yes`: it spanned the whole decommission) |
+| Alarms that went into ALARM | 0 | 0 | 0 | 0 | Alarm history since `make migrate` started, deleted alarms included |
+| Left in the account after `make down` | Nothing | Nothing | Nothing | Nothing | `make leftovers` |
+
+A whole decommission in one run, both applies from the start, took 11m41s to 12m29s (Phase 9.1 left this to be
+timed here). The front door alarm, judged minute by minute since Phase 9.2, stayed quiet through all four freezes.
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
