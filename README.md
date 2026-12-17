@@ -292,6 +292,69 @@ make test-edge             # the front door's router function
 make lint-infra            # terraform fmt, tflint, Checkov and packer validate, as CI runs them
 ```
 
+## CI/CD
+
+| Workflow | Runs on | What it does |
+|---|---|---|
+| [`legacy.yml`](.github/workflows/legacy.yml) | Every pull request; works when `legacy/` or `golden/` changed | Builds the legacy app and its IIS layout on GitHub's Windows runners, loads SQL Server 2019, and runs the golden-file, procedure and API tests |
+| [`legacy-frozen.yml`](.github/workflows/legacy-frozen.yml) | Every pull request | Fails if `legacy/` or `golden/` changed, unless the pull request carries the `legacy-build-fix` label |
+| [`app.yml`](.github/workflows/app.yml) | Every pull request; works when `src/` changed | Builds the functions, runs the unit and integration tests against PostgreSQL 17 holding exactly the legacy seed, and the parity tests against the golden files |
+| [`infra.yml`](.github/workflows/infra.yml) | Every pull request; works when `infra/`, the migrations or their scripts changed | `terraform fmt`, tflint, Checkov, `packer validate`, the script tests, and a plan of each layer, summarised in a comment |
+| [`release.yml`](.github/workflows/release.yml), [`app-release.yml`](.github/workflows/app-release.yml) | Pull requests; merges to `main` | Package and scan; on `main`, publish an immutable release keyed by commit ([ADR-0010](docs/adr/0010-releases-keyed-by-commit.md)) |
+| [`nightly.yml`](.github/workflows/nightly.yml) | Every night | Fails if anything the platform layer creates is still in the account |
+
+`main` takes changes only through pull requests, and "app passed", "infra passed", "legacy passed" and "legacy/ and
+golden/ are frozen" must pass ([`main.json`](.github/rulesets/main.json), `make ruleset`). CI reaches AWS through
+OIDC with two roles: a read-only one for plans and the nightly check, and one that may only write releases. There is
+no apply role: only a person applies infrastructure.
+
+## Observability
+
+- **Traces.** Every function sends X-Ray traces, with a subsegment for each AWS call and each database operation by
+  name, never a query's parameters. A cold start shows its init, then the first connection's IAM token and TLS.
+- **Logs.** The functions log JSON through Lambda's own log format, so every line carries its request and trace ID.
+- **Alarms.** Five alarms email the alerts topic: front door 5xx, API 5xx, function throttles, export errors, and the
+  legacy server's status check. DMS adds two more alerts: a task failure and a lag of over a minute. Each threshold
+  keeps a normal cycle quiet, the write freeze included, and `make migrate` fails if any alarm fired during the run.
+- **One dashboard** shows legacy against new at the front door, the API, each function and Aurora. `make status`
+  lists each alarm's state and links it ([ADR-0017](docs/adr/0017-observability-traces-alarms-dashboard.md)).
+
+## Security model
+
+The full notes, with every trade-off and what production would do instead, are in
+[`docs/security.md`](docs/security.md).
+
+- **No long-lived AWS keys.** CI uses OIDC roles that trust only this repository, and fork pull requests get no AWS
+  credentials. The plan role is read-only and is denied the secrets in Parameter Store and Secrets Manager.
+- **Nothing in the VPC is reachable from the internet.** There are no public subnets and no NAT gateway. The Windows
+  server has no public address and no RDP or WinRM, admits HTTP only from CloudFront's origin-facing addresses, and
+  is administered through Systems Manager.
+- **Every caller and every function has its own identity.** Clients use Cognito client credentials: the read routes
+  need the `purchasedesk/read` scope and the write routes `purchasedesk/write`, checked by API Gateway before any
+  function runs. Each function has its own IAM role and signs in to Aurora as its own database user with an IAM
+  token, with only the grants its queries need: `orders_write` cannot delete anything.
+- **No secret in Terraform, Git or logs.** The application secrets are created by `make secrets` in Parameter Store.
+  RDS keeps and rotates Aurora's master password, and Cognito keeps the client secret.
+- **Releases cannot be overwritten.** Each is written once. Every package's SHA-256 is checked before upload and
+  before use, and a known vulnerability rated High or Critical stops the release.
+- **Accepted for a demo:** the DMS login is a SQL Server sysadmin; CI's read-only role can read the front door's
+  override token from the KeyValueStore; the front door uses CloudFront's default certificate with no WAF; and
+  encryption uses AWS managed keys.
+
+## Failure modes
+
+| What goes wrong | What happens | Rehearsed |
+|---|---|---|
+| A read route misbehaves on new | `make rollback` returns every route to legacy | 62 to 66 s from 100%; 63 s from 50% under load |
+| A cutover step fails before the switch | The cutover undoes every step: writes go back to legacy and DMS restarts | `make cutover-load ABORT=1`: 485 of 485 orders on SQL Server, 0 on new |
+| A client writes during the freeze | The front door answers 503 with `Retry-After: 30`; nothing reaches either side | Every refusal fell inside its freeze window |
+| A client sends the same order twice | With an `Idempotency-Key`, one order and the same answer (legacy made two) | Unit and integration tests |
+| A decision carries a stale version | 409, as legacy answered: the order changed since the client read it | Write parity (`write-03`) |
+| DMS fails or falls behind | An email: on a task failure, or a lag of over a minute | `set-alarm-state`, and an EventBridge pattern test |
+| A stage of `make migrate` fails | It stops, says what to do, and a rerun starts at that stage | `make migrate-test` |
+| `make decommission` would change anything else | It refuses before applying | `make decommission-test` |
+| A session is not torn down | The nightly check fails and emails; the account's budget alerts are the second net | The nightly run |
+
 ## License
 
 [MIT](LICENSE)
