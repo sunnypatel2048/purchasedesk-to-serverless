@@ -28,6 +28,9 @@ Write routes are only ever at 0% or 100%, so the two databases never both accept
   Production would run reverse replication for a bake period; this project states the gap instead.
 - While reads are shifting, a client can write on the legacy side and briefly not see it on the new side.
   The replication lag is measured.
+- (Phase 9.4: `make migrate` carried out all five steps unattended, four times in a row: no request failed while the
+  reads moved, writes were frozen for 158 to 218 s, and all 2,490 orders clients were told were created are in Aurora
+  ([measurements](../measurements.md)).)
 
 ## Alternatives considered
 

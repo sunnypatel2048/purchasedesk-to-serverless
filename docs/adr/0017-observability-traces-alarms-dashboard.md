@@ -73,7 +73,8 @@ The rest has to fit four constraints:
   side, an app failing on a healthy server shows only on the dashboard, until decommission removes it.
 - The front door alarm first averaged 10 minutes against 5%, assuming a freeze of about 140 s. The Phase 9.2 cutover
   under load fired it: freezes run 137 to 190 s, and the average covers only the minutes with data, which read 6.5%
-  ([measurements](../measurements.md)). Judging each minute on its own removes both problems.
+  ([measurements](../measurements.md)). Judging each minute on its own removes both problems. (Phase 9.4: quiet
+  through four more cutovers under load, with freezes of 158 to 218 s.)
 - The throttles alarm stayed at any throttle when the quota went from 10 to 1,000. At 10 a throttle meant the quota
   was too small (the Phase 9.2 cutover under load hit it); at 1,000 it points to a runaway or a lowered quota.
 

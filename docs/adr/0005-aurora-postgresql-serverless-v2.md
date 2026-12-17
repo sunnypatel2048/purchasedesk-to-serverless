@@ -19,12 +19,16 @@ DynamoDB appears only as the idempotency store for order creation.
 ## Consequences
 
 - Keeps the relational model; joins, transactions and the existing query shapes carry over.
-- Removes the SQL Server licence; the before-and-after cost comparison is a deliverable.
+- Removes the SQL Server licence; the before-and-after cost comparison is a deliverable. The demo's SQL Server is
+  Developer edition, which has no licence charge, so its measured cost does not show that saving; a production
+  server would pay for Standard or Enterprise.
 - Pauses to zero instance cost when idle and resumes in about 15 seconds. Client connect timeouts must allow
   for the resume.
 - SQL Server and PostgreSQL behave differently in places (rounding, collation, NULL ordering, sequences after a
   copy, `datetime`/`money` precision, `rowversion`). Parity tests exist to catch each one.
 - List price checked on 2026-11-21: $0.12 per capacity-unit hour (I/O-Optimized: $0.16).
+- (Phase 9.4: a maximum of 2 capacity units stayed enough. Through four unattended migrations under load Aurora
+  averaged 1.6 to 1.7 units, CPU about 35%, and no request failed ([measurements](../measurements.md)).)
 
 ## Alternatives considered
 

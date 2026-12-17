@@ -33,6 +33,9 @@ The functions run in private subnets with no route to the internet ([ADR-0011](0
 - API Gateway rejects a request without a valid token before any function runs. During the migration clients send
   both credentials: `X-Api-Key` for legacy, `Authorization: Bearer` for the new side.
 
+(Phases 7.4 and 8.1: the export and the write function got their own IAM-only users in the same way, `export_read`
+in migration `0005` and `orders_write` in `0006`, and the write routes need the `purchasedesk/write` scope.)
+
 ## Consequences
 
 - No database password and no client secret exists in code, configuration, Terraform state or the functions'

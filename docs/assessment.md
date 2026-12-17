@@ -107,14 +107,14 @@ Server does not. A production migration would run reverse replication for a bake
 
 ## 7. Success measures
 
-| Measure | Target |
-|---|---|
-| Golden-file parity on every read route | 100% after documented normalisations |
-| Failed requests while reads shift | 0 |
-| Rollback from 50% to 0% | Under 90 seconds |
-| Write freeze | Under 3 minutes, from the freeze to the first write answered by new (set in Phase 8.4) |
-| Data at cutover | Row counts and per-table checksums match; no failed or suspended DMS validation record |
-| Cost | Recorded for a legacy-only hour and a serverless-only hour |
+| Measure | Target | Measured |
+|---|---|---|
+| Golden-file parity on every read route | 100% after documented normalisations | 22 of 22 equal, 1 listed difference, in every `make migrate` (Phase 9.4) |
+| Failed requests while reads shift | 0 | 0 in every read shift under load since the Phase 7.2 fixes; the first 7.2 run had 11 (0.11%), throttled by the concurrency quota of 10 |
+| Rollback from 50% to 0% | Under 90 seconds | 63 s under load; 62 to 66 s from 100% (Phase 7.3) |
+| Write freeze | Under 3 minutes, from the freeze to the first write answered by new (set in Phase 8.4) | 158 to 218 s in seven cutovers under load, three within the target; what is left of it is CloudFront propagation (Phase 9.4) |
+| Data at cutover | Row counts and per-table checksums match; no failed or suspended DMS validation record | 4 of 4 tables equal at every cutover |
+| Cost | Recorded for a legacy-only hour and a serverless-only hour | Phase 9.5, from `make cost` |
 
 Measured values go into [measurements.md](measurements.md) on the day they are taken.
 

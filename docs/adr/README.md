@@ -23,3 +23,4 @@ Format: [Michael Nygard's ADR template](https://cognitect.com/blog/2011/11/15/do
 | [0015](0015-function-identity-iam-database-and-cognito.md) | The functions sign in to Aurora with IAM; clients authenticate with Cognito client credentials |
 | [0016](0016-managed-runtime-without-snapstart.md) | The functions stay on the managed runtime, without SnapStart: measured, it does not pay |
 | [0017](0017-observability-traces-alarms-dashboard.md) | X-Ray traces with database subsegments, native JSON logs, AWS metrics, five alarms and one dashboard |
+| [0018](0018-business-rules-out-of-stored-procedures.md) | The business rules move out of the stored procedures into a tested C# library |

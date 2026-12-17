@@ -50,9 +50,14 @@ Measured in Phase 0.5:
 | Function compute utilisation | 8% |
 
 - **Rollback takes about 90 seconds, not seconds.** No CloudFront mechanism is faster than a KeyValueStore update.
+  (Phase 7.3: `make rollback` took 62 to 66 s from 100%, and 63 s from 50% under load.)
 - **The edge flag alone cannot guarantee single-writer.** For about 40 seconds during a change, some edge hosts
   still route writes the old way. At freeze, SQL Server is also set read-only. The freeze window target is set
   in Phase 8; about 2 minutes is realistic.
+  (Phase 8.4: not read-only; the legacy app is denied its two writing procedures, above. The target was set at
+  180 s. Phase 9.4: seven cutovers under load froze writes for 158 to 218 s, three of them within the target. Since
+  `make verify` stopped waiting for DMS validation, what is left is the edge: the freeze reaching it, the 90 s the
+  write weights get to spread, and the lifted freeze reaching it ([measurements](../measurements.md)).)
 - About 11-12 minutes of each `make up` and `make down` is CloudFront, overlapping Aurora and DMS.
 - A function with a syntax error the runtime rejects is still published, and fails at the edge as
   `FunctionThrottledError`. Hence the `test-function` check.
