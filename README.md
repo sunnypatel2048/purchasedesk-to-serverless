@@ -8,11 +8,71 @@ Server, with its business rules in SQL Server stored procedures. This repository
 migrates it to AWS Lambda, Amazon API Gateway and Amazon Aurora PostgreSQL while
 traffic keeps flowing.
 
-> **Status:** Phase 5 complete. Each session runs the legacy application on AWS behind a CloudFront front door,
-> with its data replicated to Aurora PostgreSQL by AWS DMS, verified by checksums, and its lag measured (`make up`,
-> about 17 minutes; `make down`, about 23, ending with an empty leftovers report). Now: the new read path (Phase 6),
-> whose two read functions run locally against PostgreSQL holding the legacy data and, in a session, on Lambda
-> behind API Gateway and Cognito, with no traffic routed to them yet.
+[![legacy](https://github.com/sunnypatel2048/purchasedesk-to-serverless/actions/workflows/legacy.yml/badge.svg)](https://github.com/sunnypatel2048/purchasedesk-to-serverless/actions/workflows/legacy.yml)
+[![app](https://github.com/sunnypatel2048/purchasedesk-to-serverless/actions/workflows/app.yml/badge.svg)](https://github.com/sunnypatel2048/purchasedesk-to-serverless/actions/workflows/app.yml)
+[![infra](https://github.com/sunnypatel2048/purchasedesk-to-serverless/actions/workflows/infra.yml/badge.svg)](https://github.com/sunnypatel2048/purchasedesk-to-serverless/actions/workflows/infra.yml)
+[![nightly leftovers check](https://github.com/sunnypatel2048/purchasedesk-to-serverless/actions/workflows/nightly.yml/badge.svg)](https://github.com/sunnypatel2048/purchasedesk-to-serverless/actions/workflows/nightly.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+## Highlights
+
+All numbers are measured, from [`docs/measurements.md`](docs/measurements.md).
+
+- **The whole migration, unattended, four times in a row.** `make up && make migrate; make down` took 87 to 89
+  minutes each time. Every stage passed, no alarm fired, and nothing was left in the account afterwards.
+- **Reads moved with no failed request.** Each run sent 10,298 to 10,332 requests while every read route went to
+  10%, 50% and 100% on the new side, and none failed. `make rollback` returns every route to legacy in 62 to 66 s.
+- **One write cutover, and no order lost.** Under load, writes were frozen for 158 to 218 s. All 2,490 orders that
+  clients were told were created are in Aurora, none twice. An aborted cutover was rehearsed under the same load:
+  all 485 orders stayed on SQL Server, and no write reached the new side.
+- **"The same behaviour" has a precise meaning.** 38 API responses and 2 export files were recorded from the legacy
+  app on Windows before anything moved. The new side matches every one of them, except 2 listed differences. The
+  249 lines of T-SQL in the stored procedures became a tested C# library.
+- **The data is proven, not assumed.** Each database hashes its own rows, table by table, and the hashes must be
+  equal at every cutover. A change on SQL Server reached Aurora in 0.15 to 0.54 s.
+- **The Windows server was removed under load.** `make decommission` took 11m41s to 12m29s, while 13,804 to 13,854
+  requests went through the front door. None failed, and none was answered by legacy.
+
+## Architecture
+
+During the migration both systems run, and one CloudFront distribution decides which answers each request. A
+CloudFront Function reads each route's weight from a KeyValueStore, so moving traffic, or rolling it back, is a key
+update, not a deployment ([ADR-0004](docs/adr/0004-cloudfront-function-front-door.md)).
+
+```mermaid
+flowchart LR
+  clients["Clients<br/>API key + Cognito token"] -->|HTTPS| cf["CloudFront<br/>router function,<br/>weights in a KeyValueStore"]
+  cf -->|"VPC origin<br/>(private)"| iis["Windows Server 2022, IIS<br/>ASP.NET Web API 2<br/>.NET Framework 4.8"]
+  iis --> sql[("SQL Server 2019<br/>7 stored procedures")]
+  cf --> apigw["API Gateway HTTP API<br/>Cognito JWT authorizer"]
+  apigw --> fns["Lambda, .NET 10, arm64<br/>suppliers-read, orders-read,<br/>orders-write"]
+  fns -->|IAM sign-in| aurora[("Aurora PostgreSQL<br/>Serverless v2")]
+  fns --> ddb[("DynamoDB<br/>idempotency keys")]
+  sql -->|"AWS DMS<br/>full load + ongoing changes"| aurora
+  sched["EventBridge Scheduler<br/>01:30 UTC"] --> export["export function"]
+  export --> aurora
+  export --> s3[("S3<br/>nightly CSV")]
+```
+
+After `make decommission` the Windows server, SQL Server, DMS and the legacy origin are gone. The front door keeps
+its URL, with API Gateway as its only origin, and nothing left bills by the hour while idle.
+
+```mermaid
+flowchart LR
+  clients["Clients<br/>Cognito token"] -->|HTTPS| cf["CloudFront<br/>router function"]
+  cf --> apigw["API Gateway HTTP API<br/>Cognito JWT authorizer"]
+  apigw --> fns["Lambda, .NET 10, arm64<br/>suppliers-read, orders-read,<br/>orders-write"]
+  fns -->|IAM sign-in| aurora[("Aurora PostgreSQL<br/>Serverless v2, 0 to 2 ACU")]
+  fns --> ddb[("DynamoDB<br/>idempotency keys")]
+  sched["EventBridge Scheduler"] --> export["export function"]
+  export --> aurora
+  export --> s3[("S3<br/>nightly CSV")]
+```
+
+Everything runs in one VPC with no public subnets and no NAT gateway
+([ADR-0011](docs/adr/0011-private-network-without-nat.md)). Terraform builds it in three layers: a persistent
+bootstrap layer, the Windows image, and the platform that each session creates and destroys
+([ADR-0007](docs/adr/0007-terraform-three-layers.md)).
 
 ## The migration, in order
 
