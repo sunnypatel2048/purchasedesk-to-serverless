@@ -579,6 +579,57 @@ request, new p95 66 to 110 ms, `make verify --freeze` 18 s. The minutes at 2 gre
 scaled down less often between bursts, not because it ran short. CPU still touches 100% within some minutes (as in
 Phase 9.2), and no request failed in them.
 
+## Phase 9.5: cost before and after (the 2026-12-16 runs, read on 2026-12-20)
+
+`make cost FROM=2026-12-16 TO=2026-12-17`, once both days were settled: the four runs of Phase 9.4, usage before
+credits and tax. The four cycles cost **$2.00**, about $0.50 each.
+
+| Label | Cost | Per cycle | Mostly |
+|---|---|---|---|
+| Legacy | $0.310 | $0.08 | `t3.medium` with Windows, 3.549 h: $0.213; two interface endpoints: $0.080; gp3 disk: $0.017 |
+| Serverless | $1.106 | $0.28 | Aurora, 7.467 capacity-unit hours: $0.896; 44 Cognito tokens: $0.099; 95,021 API Gateway requests: $0.095 |
+| Migration | $0.584 | $0.15 | 472 KeyValueStore API calls: $0.472; DMS, 3 h: $0.112 |
+| Persistent | $0.095 | Not per cycle | The Windows image's snapshot, two days: about $1.47 a month |
+| Other | $0.067 | Not per cycle | Cost Explorer's own requests; another project's container images |
+
+Lambda, CloudFront requests and functions, X-Ray and CloudWatch were billed $0: the free tiers covered them.
+
+**An hour of each system.** Legacy is the billed rates. Serverless is worked out, not billed as such: Aurora's average
+capacity over the 37 whole minutes in which the Windows server was gone and the decommission load was still running,
+plus the cost per request over all four cycles, at that load's 11.5 requests a second.
+
+| Per hour | Legacy | Serverless, 11.5 requests/s | How |
+|---|---|---|---|
+| Server; 45 GB disk; two interface endpoints | $0.060; $0.005; $0.020 | None | Cost Explorer rates |
+| Aurora capacity | None | $0.196 | 1.63 units on average (1.51 to 1.79 by cycle) at $0.12, `ServerlessDatabaseCapacity` per minute |
+| API Gateway; Aurora I/O | None | $0.042; $0.003 | 41,518 requests an hour; the I/O of all four cycles, per request |
+| **As billed** | **$0.085** | **$0.241** | |
+| What the free tiers covered, at list price | None | $0.315 | X-Ray $0.204, CloudFront $0.054, logs $0.045, Lambda $0.013 |
+| **At list price, no free tier** | **$0.085** | **$0.556** | |
+
+The serverless column leaves out Cognito tokens, because a client reuses one, and Aurora's storage ($0.10 per
+GB-month, the only charge while Aurora is paused). Dividing legacy's $0.310 by its 3.549 hours gives $0.087 instead of
+$0.085, because endpoint hours are billed whole.
+
+**Under steady load the new system costs more per hour, about 2.8 times as billed.** Legacy costs the same busy or
+idle: $2.04 a day. Serverless is cheaper below these hours of this load a day, if Aurora is paused for the rest (an
+estimate; a whole day was not measured):
+
+| Legacy counted as | As billed | At list price |
+|---|---|---|
+| Server, disk and endpoints ($2.04 a day) | 8.5 h | 3.7 h |
+| Server and disk only ($1.56 a day) | 6.5 h | 2.8 h |
+
+- **Aurora is the cost**, about 80% of the billed hour. It held 1.5 to 2 units at about 35% CPU, so its cost per
+  request should fall with more traffic before it needs a higher maximum (not tested).
+- **X-Ray stored 93,340 traces for 95,021 API requests.** At list price it is the largest cost after Aurora, so a
+  production system should sample.
+- **KeyValueStore API calls cost four times as much as DMS**: 118 a cycle at $0.001, from the scripts that move and
+  check the weights.
+- **The SQL Server licence is not in legacy's figure.** The demo runs Developer edition, which is free and not
+  licensed for production. By list price, Standard adds $0.48 an hour to a server with 4 vCPUs (`m6i.xlarge`), more
+  than the whole serverless hour as billed.
+
 ## Behaviour differences caught
 
 | Found | Behaviour | Legacy | New system |
@@ -597,3 +648,8 @@ AWS Price List API, us-east-1, 2026-11-21: Windows `t3.medium` $0.060/h; gp3 $0.
 PostgreSQL $0.12 per capacity-unit hour (I/O-Optimized $0.16); DMS `t3.small` single-AZ $0.0372/h; interface endpoint
 $0.01/h per zone; EBS snapshot $0.05/GB-month; S3 Standard $0.023/GB-month; ALB $0.0225/h; T3 surplus CPU credits
 $0.05 (Linux) / $0.096 (Windows) per vCPU-hour.
+
+The same API, 2026-12-20, for Phase 9.5: Lambda on arm64 $0.0000133334 per GB-second and $0.20 per million requests;
+CloudFront $1.00 per million HTTPS requests, $0.10 per million function runs, $0.03 per million KeyValueStore reads and
+$0.085/GB out; X-Ray $5.00 per million traces stored; Lambda's logs $0.50/GB; Aurora storage $0.10/GB-month; Windows
+`m6i.xlarge` $0.376/h, with SQL Server Standard $0.856/h.
