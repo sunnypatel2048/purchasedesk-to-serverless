@@ -39,6 +39,7 @@ All numbers are measured, from [`docs/measurements.md`](docs/measurements.md).
 - [Architecture](#architecture)
 - [How the migration runs](#how-the-migration-runs)
 - [Results](#results)
+- [Cost](#cost)
 - [Quickstart](#quickstart)
 - [Operating it](#operating-it)
 - [Local development](#local-development)
@@ -171,6 +172,30 @@ Full results and method: [`docs/measurements.md`](docs/measurements.md).
   waited for DMS to validate the last rows written; `make verify --freeze` removed that wait. The one miss after it
   (197 s) was CloudFront: what remains is the time each change to the KeyValueStore takes to reach the edge, at
   both ends of the freeze.
+
+## Cost
+
+From Cost Explorer for the four unattended runs, before credits
+([how](docs/measurements.md#phase-95-cost-before-and-after-the-2026-12-16-runs-read-on-2026-12-20)).
+
+| Per hour | Legacy, busy or idle | Serverless, at 11.5 requests a second |
+|---|---|---|
+| Windows server, disk and two interface endpoints | $0.085 | None |
+| Aurora, 1.63 capacity units on average | None | $0.196 |
+| API Gateway and Aurora I/O | None | $0.045 |
+| **As billed** | **$0.085** | **$0.241** |
+| At list price, without the free tiers | $0.085 | $0.556 |
+
+**Serverless is not cheaper under steady load.** It costs about 2.8 times as much per hour here. It saves money when
+traffic has quiet periods: legacy costs $2.04 a day whether anyone uses it or not, while a paused Aurora is billed only
+for storage. By estimate, serverless is cheaper below about 8.5 hours of this load a day, or 3.7 at list price.
+
+- **The licence is the saving this demo cannot show.** It runs SQL Server Developer edition, which is free and not
+  licensed for production. By list price, Standard adds $0.48 an hour to a server with 4 vCPUs.
+- **Tracing is not free at scale.** X-Ray stored a trace for nearly every request. At list price that is $0.20 an
+  hour, the largest cost after Aurora.
+- **The migration itself** cost about $0.50 a run, everything included. Between sessions, the Windows image's snapshot
+  costs about $1.47 a month.
 
 ## Quickstart
 
@@ -394,6 +419,7 @@ Each decision has a short record with its context, consequences and the alternat
 | Edge | CloudFront's default certificate, no WAF or access logs, HTTP to IIS inside the VPC | A custom domain with TLS 1.2 or later, WAF, logging, a certificate on IIS |
 | Network | Interface endpoints in one zone, no flow logs | Both zones, flow logs, scoped endpoint policies |
 | Testing override | A token in the KeyValueStore, readable by CI's plan role | Kept out of the store, or rotated per test run |
+| Tracing | Nearly every request, within the free tier | Sampled: at list price it is the largest cost after Aurora |
 | Encryption | AWS managed keys | Customer managed KMS keys |
 | Supply chain | Scanned, checksummed releases | Signed build provenance |
 | Accounts | One account, shared with another project | Separate accounts per environment, with a plan role scoped to the managed types |
@@ -426,7 +452,8 @@ Each decision has a short record with its context, consequences and the alternat
   database (50 suppliers, 2,000 orders). Real traffic and real volumes would need their own runs.
 - **Aurora runs at its cap of 2 capacity units** for 19 to 48 minutes of each migration, at about 35% CPU, with no
   failed request. A larger load would need a higher maximum.
-- **The measured cost comparison** from Cost Explorer, before and after, is still to be written up.
+- **The cost of a whole day was not measured.** The serverless hour comes from 37 minutes under load, and the
+  break-even assumes that Aurora stays paused whenever there is no traffic.
 
 ## License
 
