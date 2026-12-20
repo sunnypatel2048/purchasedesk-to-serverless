@@ -114,20 +114,28 @@ Server does not. A production migration would run reverse replication for a bake
 | Rollback from 50% to 0% | Under 90 seconds | 63 s under load; 62 to 66 s from 100% (Phase 7.3) |
 | Write freeze | Under 3 minutes, from the freeze to the first write answered by new (set in Phase 8.4) | 158 to 218 s in seven cutovers under load, three within the target; what is left of it is CloudFront propagation (Phase 9.4) |
 | Data at cutover | Row counts and per-table checksums match; no failed or suspended DMS validation record | 4 of 4 tables equal at every cutover |
-| Cost | Recorded for a legacy-only hour and a serverless-only hour | Phase 9.5, from `make cost` |
+| Cost | Recorded for a legacy-only hour and a serverless-only hour | $0.085 for legacy; $0.241 for serverless at 11.5 requests a second (Phase 9.5). An idle day was not measured |
 
 Measured values go into [measurements.md](measurements.md) on the day they are taken.
 
 ## 8. Cost
 
-| | Legacy (per hour, us-east-1 list, 2026-11-21) | Serverless after decommission |
-|---|---|---|
-| Compute | Windows `t3.medium` with licence: $0.060 | Lambda: per request, near zero at this volume |
-| Database | SQL Server on the same instance; 60 GB gp3 disk about $0.007 | Aurora Serverless v2: $0.12 per capacity-unit hour while awake, storage only when paused |
-| Total | about $0.07 per hour, all day | about $0.06 per hour while busy; storage only when idle |
+Measured in Phase 9.5 from Cost Explorer, before credits ([measurements](measurements.md#phase-95-cost-before-and-after-the-2026-12-16-runs-read-on-2026-12-20)):
 
-During the migration both run, plus DMS ($0.037/h) and interface endpoints: about $0.20 per hour. Measured costs
-replace these estimates once Cost Explorer has them.
+| Per hour | Legacy, busy or idle | Serverless after decommission, at 11.5 requests a second |
+|---|---|---|
+| Compute | Windows `t3.medium` with licence: $0.060 | Lambda and CloudFront: $0, within the free tiers; API Gateway: $0.042 |
+| Database | SQL Server on the same instance; 45 GB gp3 disk: $0.005 | Aurora Serverless v2: $0.196 for 1.63 capacity units on average, and $0.003 of I/O |
+| Network | Two interface endpoints: $0.020 | None |
+| **Total** | **$0.085** | **$0.241**; $0.556 at list price, without the free tiers |
+
+Under steady load the new system costs more per hour than this small server. It saves money through idle time, when
+Aurora pauses and only storage is billed: it is cheaper below about 8.5 hours of this load a day (3.7 at list price).
+The other saving is the SQL Server licence, which the demo's free Developer edition does not show: Standard adds $0.48
+an hour by list price on a server with 4 vCPUs.
+
+The first estimate here, about $0.06 an hour while busy, assumed Aurora would stay at its smallest 0.5 units. Under
+load it used three times that. Each run of the whole migration cost about $0.50, including DMS and the edge changes.
 
 ## 9. AWS Transform: what it would and would not do here
 
